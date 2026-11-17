@@ -26,7 +26,12 @@ function json(result, status = 0) {
 test("installation doctor works before configuration and rejects mismatched skill versions", (t) => {
   const cwd = fixture(t);
   const version = json(run(cwd, ["--version"]));
-  assert.equal(version.version, "0.5.0");
+  // Compare against the manifest instead of a literal: a version bump used to
+  // break this test instead of the release it belonged to.
+  const manifest = JSON.parse(
+    fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(version.version, manifest.version);
   assert.equal(version.configSchemaVersion, 2);
   assert.equal(version.catalogSchemaVersion, 7);
   const good = json(run(cwd, ["doctor", "--installation", "--expect-version", version.version]));
@@ -73,7 +78,7 @@ test("doctor distinguishes instruction revisions even when CLI versions match", 
   const cwd = fixture(t);
   const version = json(run(cwd, ["--version"]));
   assert.ok(Number.isInteger(version.skillRevision), "bundled SKILL.md must declare a numeric revision");
-  const args = ["doctor", "--installation", "--expect-version", "0.5.0", "--expect-skill-revision"];
+  const args = ["doctor", "--installation", "--expect-version", version.version, "--expect-skill-revision"];
   assert.equal(json(run(cwd, [...args, String(version.skillRevision)])).status, "pass");
   const mismatch = json(run(cwd, [...args, "1"]), 1);
   assert.equal(mismatch.checks.find((c) => c.id === "cli-version").status, "pass");

@@ -16,7 +16,13 @@ const docs = [
   "skills/component-catalog/references/maintenance.md",
   "skills/component-catalog/references/evaluation.md",
 ];
-const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const read = (file) => {
+  // Image of the guard metadata.test.mjs carries: a missing doc must name itself
+  // rather than surfacing a bare ENOENT from an unrelated assertion.
+  const target = path.join(root, file);
+  if (!fs.existsSync(target)) throw new Error(`Missing tracked document: ${file}`);
+  return fs.readFileSync(target, "utf8");
+};
 
 /** GitHub-style heading slug, lowercased with spaces turned into hyphens. */
 function slug(heading) {
@@ -42,7 +48,12 @@ test("no Markdown heading is glued onto a paragraph", () => {
   // silently loses its anchor; this happened in setup.md and stayed unnoticed
   // until a structural review.
   for (const file of docs) {
-    for (const [index, line] of read(file).split("\n").entries())
+    // Fenced blocks and inline code legitimately quote headings, so strip them
+    // before looking for a heading glued onto prose.
+    const text = read(file)
+      .replace(/^```[\s\S]*?^```/gm, "")
+      .replace(/`[^`\n]*`/g, "");
+    for (const [index, line] of text.split("\n").entries())
       assert.doesNotMatch(
         line,
         /\S\s+#{2,6}\s+/,
@@ -107,4 +118,45 @@ test("each configured rule has exactly one owning document", () => {
     if (!/typeScope/.test(text)) continue;
     assert.match(text, new RegExp(OWNER_LINK.replace(/[.#]/g, "\\$&")), `${file} must link to the owner`);
   }
+});
+
+test("the rule-conflict options are spelled out only in setup.md", () => {
+  // A second copy of the option wording drifts from the one agents actually
+  // show the user. SKILL.md keeps the precedence rule and the obligation to
+  // ask; the options themselves live with the rest of the decision contract.
+  //
+  // Matching one literal sentence was not enough: a paraphrased restatement of
+  // all three options passed. Score each key phrase instead, so a reworded copy
+  // still trips the check.
+  const owner = "skills/component-catalog/references/setup.md";
+  // U+2019 is normalised to U+0027 first: typographic quotes are a formatting
+  // choice, and rejecting a correct document over one is a false failure.
+  const normalized = (text) => text.replace(/\u2019/g, "'");
+  const KEYS = [
+    /follow the project rule/i,
+    /skill'?s default/i,
+    /record the deviation/i,
+    /(change|amend) the (project|stale) rule/i,
+  ];
+  assert.ok(
+    KEYS.every((key) => key.test(normalized(read(owner)))),
+    "setup.md owns all three option phrasings",
+  );
+
+  for (const file of [
+    "AGENTS.md",
+    "README.md",
+    "README.zh.md",
+    "llms.txt",
+    "skills/component-catalog/SKILL.md",
+    "skills/component-catalog/references/maintenance.md",
+  ]) {
+    const hits = KEYS.filter((key) => key.test(normalized(read(file)))).length;
+    assert.ok(hits <= 1, `${file} restates the rule-conflict options owned by ${owner} (${hits} key phrases)`);
+  }
+  assert.match(
+    read("skills/component-catalog/SKILL.md"),
+    /setup\.md#rule-conflicts/,
+    "SKILL.md must point at the rule-conflict contract instead of restating it",
+  );
 });

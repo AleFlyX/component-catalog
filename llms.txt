@@ -26,7 +26,7 @@ Component Catalog scans JS/JSX/TS/TSX component roots, reads inline JSDoc metada
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+node bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
 ```
@@ -41,4 +41,4 @@ The CLI is agent-agnostic. The bundled agent instructions are in `skills/compone
 
 ## Status
 
-CLI 0.5.0, skill revision 14, config schema 2, catalog schema 7. Licensed under MIT. Published to the npmjs registry as @codecantbuild/component-catalog and also distributed as GitHub Release tarballs.
+CLI 0.5.1, skill revision 16, config schema 2, catalog schema 7. Licensed under MIT. Published to the npmjs registry as @codecantbuild/component-catalog and also distributed as GitHub Release tarballs.

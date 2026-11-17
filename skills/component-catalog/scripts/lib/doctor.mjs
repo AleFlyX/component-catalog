@@ -22,8 +22,10 @@ function readSkillRevision() {
 const skillDirectory = fileURLToPath(new URL("../../", import.meta.url));
 
 /**
- * Content digest of every bundled instruction file: SKILL.md plus each Markdown
- * file under references/, keyed by its skill-relative path.
+ * Content digest of the bundled instruction files, keyed by skill-relative path.
+ * The walk covers every Markdown file under the skill directory except
+ * node_modules and the skill-root README.md, so SKILL.md and references/*.md
+ * dominate it but any stray instruction file also changes the digest.
  *
  * A revision number is a name, not an identity. Two checkouts can ship the same
  * revision with different prose — a local fork that splits a section into a new

@@ -12,8 +12,8 @@
 
 | | |
 | --- | --- |
-| CLI | `0.5.0` |
-| Skill revision | `14` |
+| CLI | `0.5.1` |
+| Skill revision | `16` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
@@ -60,11 +60,11 @@ npx @codecantbuild/component-catalog --version
 也可以安装 GitHub Release 分发的 tarball，内容与 npm 包一致，不依赖 registry：
 
 ```bash
-npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.0/codecantbuild-component-catalog-0.5.0.tgz
+npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.1/codecantbuild-component-catalog-0.5.1.tgz
 ./node_modules/.bin/component-catalog --version
 ```
 
-CI 在 `v*` tag 上运行测试、校验 tag 与包版本一致、打包并创建 Release；npm 包从主分支手动发布。
+推送 `v*` tag 后，CI 运行测试、校验 tag 与包版本一致并创建带 tarball 的 GitHub Release；随后另一个 job 用同一个 tag 通过 OIDC 可信发布（带 provenance）发到 npm。发布不是手动步骤，但是独立的 job：它失败时 Release 已经存在，重跑该 job 即可（见 [CONTRIBUTING.md](CONTRIBUTING.md#releasing)）。
 
 ## 5 分钟上手
 
@@ -72,7 +72,7 @@ CI 在 `v*` tag 上运行测试、校验 tag 与包版本一致、打包并创�
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+node bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -82,14 +82,18 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "items": [
     {
       "id": "demo.ui.Button",
       "exportName": "Button",
+      "kind": "component",
       "importPath": "@demo/ui/Button",
       "layer": "shared",
       "matched": "task",
       "requiredProps": ["label"],
+      "summary": "A minimal button API for the catalog example; no browser runtime required.",
       "tasks": ["button"],
       "status": "stable",
       "reuse": { "scope": "project" }
@@ -111,21 +115,39 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "component": {
     "id": "demo.ui.Button",
+    "exportName": "Button",
+    "exportKind": "named",
+    "kind": "component",
     "importPath": "@demo/ui/Button",
+    "sourcePath": "src/components/Button.ts",
+    "layer": "shared",
+    "status": "stable",
+    "documentationStatus": "complete",
+    "summary": "A minimal button API for the catalog example; no browser runtime required.",
+    "tasks": ["button"],
+    "reuse": { "scope": "project" },
     "constraints": ["Supply a short, actionable label."],
     "prop": {
       "name": "disabled",
       "displayType": "boolean | undefined",
       "required": false,
       "defaultValue": "false",
-      "schemaStatus": "complete"
-    }
+      "schemaStatus": "complete",
+      "valueSchema": { "type": "boolean", "enum": [false, true] }
+    },
+    "propsContext": { "displayType": "ButtonProps", "typeParameters": [], "inheritedTypes": [] }
   },
-  "selection": { "kind": "prop", "name": "disabled", "partial": true }
+  "selection": { "kind": "prop", "name": "disabled", "partial": true },
+  "truncated": false,
+  "omitted": { "fields": [], "examples": 0 }
 }
 ```
+
+`selection.partial` 为 `true`，因为 `--prop` 只返回一个 Prop、丢弃 `props` 里的其余项；组件的其他字段仍然存在。需要整份 Prop 列表时，不要用 `--prop`，改用 `--include props,constraints`。
 
 ## 查询组件
 
@@ -175,7 +197,7 @@ export function BusinessForm(props: { disabled?: boolean }) { /* ... */ }
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+  doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
 ```
 
 skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不等于允许自动初始化。范围不明确时，Agent 先给出候选目录、数量和推荐理由，再询问。
@@ -239,8 +261,8 @@ skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不�
 ## 开发
 
 ```bash
-npm test        # 117 个测试
-npm run check   # 语法 + 测试
+npm test        # 119 个测试
+npm run check   # 语法检查（真实 CLI）+ 测试
 npm run build   # 打包清单
 ```
 

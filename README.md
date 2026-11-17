@@ -12,8 +12,8 @@ It is **not** a UI documentation site, a runtime component library, or an MCP se
 
 | | |
 | --- | --- |
-| CLI | `0.5.0` |
-| Skill revision | `14` |
+| CLI | `0.5.1` |
+| Skill revision | `16` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
@@ -60,11 +60,11 @@ npx @codecantbuild/component-catalog --version
 Or install the GitHub Release tarball, which has identical contents and needs no registry:
 
 ```bash
-npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.0/codecantbuild-component-catalog-0.5.0.tgz
+npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.1/codecantbuild-component-catalog-0.5.1.tgz
 ./node_modules/.bin/component-catalog --version
 ```
 
-CI runs tests on every `v*` tag, verifies the tag matches the package version, packs and creates the Release. The npm package is published manually from the main branch.
+Pushing a `v*` tag runs the suite, verifies the tag matches the package version and creates the GitHub Release; a second job then publishes that same tag to npm via OIDC trusted publishing with provenance. Publishing is not a manual step, but it is a separate job: if it fails, the Release already exists and the job is re-run (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
 
 ## Quick start
 
@@ -72,7 +72,7 @@ Five minutes from a checkout to a queryable catalog. `examples/basic` is a minim
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+node bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -82,14 +82,18 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "items": [
     {
       "id": "demo.ui.Button",
       "exportName": "Button",
+      "kind": "component",
       "importPath": "@demo/ui/Button",
       "layer": "shared",
       "matched": "task",
       "requiredProps": ["label"],
+      "summary": "A minimal button API for the catalog example; no browser runtime required.",
       "tasks": ["button"],
       "status": "stable",
       "reuse": { "scope": "project" }
@@ -111,21 +115,39 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "component": {
     "id": "demo.ui.Button",
+    "exportName": "Button",
+    "exportKind": "named",
+    "kind": "component",
     "importPath": "@demo/ui/Button",
+    "sourcePath": "src/components/Button.ts",
+    "layer": "shared",
+    "status": "stable",
+    "documentationStatus": "complete",
+    "summary": "A minimal button API for the catalog example; no browser runtime required.",
+    "tasks": ["button"],
+    "reuse": { "scope": "project" },
     "constraints": ["Supply a short, actionable label."],
     "prop": {
       "name": "disabled",
       "displayType": "boolean | undefined",
       "required": false,
       "defaultValue": "false",
-      "schemaStatus": "complete"
-    }
+      "schemaStatus": "complete",
+      "valueSchema": { "type": "boolean", "enum": [false, true] }
+    },
+    "propsContext": { "displayType": "ButtonProps", "typeParameters": [], "inheritedTypes": [] }
   },
-  "selection": { "kind": "prop", "name": "disabled", "partial": true }
+  "selection": { "kind": "prop", "name": "disabled", "partial": true },
+  "truncated": false,
+  "omitted": { "fields": [], "examples": 0 }
 }
 ```
+
+`selection.partial` is `true` because `--prop` returns one Prop and drops the rest of `props`; the other component fields are still present. Run without `--prop` and with `--include props,constraints` for the full Prop list.
 
 ## Query existing components
 
@@ -175,7 +197,7 @@ Copy the **whole** [skills/component-catalog](skills/component-catalog/SKILL.md)
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+  doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
 ```
 
 The skill routes by intent: an ordinary query never loads the setup workflow, and a missing configuration is not permission to initialize a catalog. When scope is unclear the agent presents candidate directories, counts and a recommendation before asking.
@@ -239,8 +261,8 @@ For installation detail, configuration contract, boundaries and troubleshooting,
 ## Development
 
 ```bash
-npm test        # 117 tests
-npm run check   # syntax + tests
+npm test        # 119 tests
+npm run check   # syntax on the real CLI, then tests
 npm run build   # packaging manifest
 ```
 

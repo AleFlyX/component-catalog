@@ -1,6 +1,6 @@
 {
   "name": "@codecantbuild/component-catalog",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": false,
   "license": "MIT",
   "publishConfig": {
@@ -38,7 +38,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "check": "node --check bin/component-catalog.mjs && npm test",
+    "check": "node --check skills/component-catalog/scripts/bin/component-catalog.mjs && node --check bin/component-catalog.mjs && npm test",
     "build": "npm --cache .trial/npm-cache pack --dry-run",
     "component": "node bin/component-catalog.mjs"
   },

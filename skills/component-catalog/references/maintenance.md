@@ -4,13 +4,13 @@ Use for authorized changes to components or their catalog inputs. No specific pr
 
 ## Decide once, maintain within scope
 
-Read the actual config, relevant ownership rules and package scripts. If the config is v1, keep search/get/generate usable. For lifecycle coverage, migrate to configVersion 2 and select public/review for each root from existing decisions. Ask only when ownership policy cannot be inferred. Do not silently label every existing root public. Migration changes configuration, not catalog schemaVersion; regenerate instead of hand-editing generated JSON.
+Read the actual config, relevant ownership rules and package scripts. Read the project documents that govern components, using the list and the five-rule cap in [read the project rules](setup.md#read-the-project-rules); reuse an earlier reading only when it is actually on record in this conversation or the recorded handoff, otherwise read them now. If none exist, say so rather than assuming this skill's defaults are project policy. Follow [rule conflicts](setup.md#rule-conflicts) when a project rule and this skill disagree; do not resolve such a conflict silently. If the config is v1, keep search/get/generate usable. For lifecycle coverage, migrate to configVersion 2 and select public/review for each root from existing decisions. Ask only when ownership policy cannot be inferred. Do not silently label every existing root public. Migration changes configuration, not catalog schemaVersion; regenerate instead of hand-editing generated JSON.
 
 For an unresolved ownership or scope decision, use [scope decisions](setup.md#scope-decisions). Existing policy or an earlier user choice needs no reconfirmation.
 
 | Situation | Agent action during authorized implementation |
 | --- | --- |
-| New supported public component in a public root | Add truthful metadata and a real example; no repeated enrollment question |
+| New supported public component in a public root | Add truthful metadata and a real example; no repeated enrollment question. Apply the project rules for status, summary and example placement established in [Decide once](#decide-once-maintain-within-scope) |
 | Candidate in a review root | Use architecture and imports to decide public vs private; ask one focused question only for unresolved ownership |
 | Private helper or non-component value export | Record an internal/non-component ignore reason on its declaration |
 | Unmarked component with unsupported declaration syntax | Record unsupported with the specific limitation; preserve runtime code and disclose missing catalog coverage |

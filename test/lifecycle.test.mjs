@@ -10,6 +10,9 @@ import { auditProject, auditResponse } from "../skills/component-catalog/scripts
 import { scan } from "../skills/component-catalog/scripts/lib/scan.mjs";
 
 const cli = fileURLToPath(new URL("../bin/component-catalog.mjs", import.meta.url));
+const manifest = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
 const run = (args, cwd = os.tmpdir()) =>
   spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
 function json(result, status = 0) {
@@ -695,7 +698,7 @@ test("doctor diagnoses project readiness without requiring enrollment or changin
   f.write("client/ui/Card.ts", "export function Card() {}\n");
   const before = fs.readFileSync(f.configPath);
   const timestamp = fs.statSync(f.configPath).mtimeMs;
-  const report = json(f.run(["doctor", "--expect-version", "0.5.0"]));
+  const report = json(f.run(["doctor", "--expect-version", manifest.version]));
   assert.equal(report.scope, "project");
   assert.equal(report.checks.find((item) => item.id === "catalog").status, "not_run");
   assert.equal(fs.existsSync(path.join(f.root, f.raw.catalog)), false);

@@ -15,14 +15,15 @@ Node >= 22 is required. The only runtime dependency is TypeScript `5.9.3`, pinne
 
 | Path | Purpose |
 | --- | --- |
-| `bin/component-catalog.mjs` | CLI entry: argument parsing, command dispatch, output assembly |
-| `lib/` | Library modules — config, scan, generate, query, audit, verify, doctor |
-| `schema/catalog.schema.json` | Catalog JSON Schema; `schemaVersion` is pinned here |
-| `skills/component-catalog/` | The installable skill: `SKILL.md`, `references/`, and a vendored copy of the CLI |
+| `skills/component-catalog/scripts/bin/component-catalog.mjs` | The CLI: argument parsing, command dispatch, output assembly |
+| `skills/component-catalog/scripts/lib/` | Library modules — config, scan, generate, query, audit, verify, doctor |
+| `skills/component-catalog/scripts/schema/catalog.schema.json` | Catalog JSON Schema; `schemaVersion` is pinned here |
+| `skills/component-catalog/` | The installable skill: `SKILL.md`, `references/`, and the CLI it ships |
+| `bin/component-catalog.mjs` | Repository entry point and `npm` `bin` target; a two-line re-export of the skill's CLI |
 | `test/` | Node test-runner suites plus fixtures |
 | `examples/basic/` | Minimal project that proves extraction without a browser runtime |
 
-`skills/component-catalog/scripts/` is a **vendored copy** of `bin/` + `lib/` + `schema/` plus its own `package.json`. Keep it byte-identical to the root implementation; the distribution test copies the skill into a temp directory and runs it standalone.
+There is exactly **one** runtime implementation, and it lives inside the skill: `skills/component-catalog/scripts/` is the only place that holds logic, so the installed skill never diverges from the tested code. The root `bin/component-catalog.mjs` re-exports that entry so `npm test` and `node bin/component-catalog.mjs` exercise the same source. Edit the skill's copy directly — there is nothing to sync back to a root `lib/` or `schema/`.
 
 ## Commands
 
@@ -38,30 +39,30 @@ Run `npm test` before opening a pull request. If you touched docs, the doc-lint 
 
 | Change | Also update |
 | --- | --- |
-| A query flag or output field | `search`/`get` usage strings in `bin/`, `SKILL.md`, `README.md` and `README.zh.md` |
-| A config field | `lib/config.mjs` template, `schema/`, `references/setup.md`, both READMEs |
-| A catalog field | `schema/catalog.schema.json`, `lib/query.mjs`, the README output samples |
+| A query flag or output field | `search`/`get` usage strings in `scripts/bin/`, `SKILL.md`, `README.md` and `README.zh.md` |
+| A config field | `scripts/lib/config.mjs` template, `scripts/schema/`, `references/setup.md`, both READMEs |
+| A catalog field | `scripts/schema/catalog.schema.json`, `scripts/lib/query.mjs`, the README output samples |
 | The skill revision | `SKILL.md` frontmatter, `README.md`, `README.zh.md`, `llms.txt`, `references/setup.md` |
 | The package version | `package.json` and both lockfiles; `test/metadata.test.mjs` enforces the rest |
 
-`test/metadata.test.mjs` asserts that every surface agrees on the version and revision, and `test/docs.test.mjs` asserts there is exactly one owner per duplicated rule. Both fail loudly rather than letting a doc drift.
+`scripts/` paths above are relative to `skills/component-catalog/`, the only implementation. `test/metadata.test.mjs` asserts that every surface agrees on the version and revision, and `test/docs.test.mjs` asserts there is exactly one owner per duplicated rule. Both fail loudly rather than letting a doc drift.
 
 ## Tests and fixtures
 
 - `test/fixtures/multi-root/` covers multiple component roots, primitives and stub handling.
 - `test/fixtures/airport-*/` are compressed catalogs for query-regression assertions.
-- `test/baselines/` keeps the open-source baseline catalog.
-- `test/audits/`, `docs/` and `.trial/` are local evaluation material and gitignored. Do not commit benchmark data, private trial artifacts or generated reports.
+- `test/baselines/` keeps the open-source baseline **compressed catalog** (`catalog.json.gz`) only. Within each baseline directory `.gitignore` drops the trial evidence — `trial-report.md`, `checks.json`, `config.json`, `queries.json`, `query-outputs.json`, `get-outputs.json`, `scan-pages.json`, `metrics.json` and any `*.patch` — so commit a baseline by adding its catalog, not by force-adding a report.
+- `test/audits/`, `docs/` and `.trial/` are ignored as whole directories and are local evaluation material. Do not commit benchmark data, private trial artifacts or generated reports; `git check-ignore -v <path>` shows which rule covers a file when a commit seems to skip it.
 
 Fixtures are minimal on purpose. Add the smallest project that reproduces a behavior; do not copy a real consumer repository.
 
 ## Skill changes
 
-The skill is vendored, so edits usually start in `bin/`/`lib/` and are copied into `skills/component-catalog/scripts/`. If you change instructions instead:
+The skill is the implementation, so edits go into `skills/component-catalog/scripts/` directly; the root `bin/` entry re-exports it. Instruction changes are separate:
 
 - Keep the frontmatter portable: `name`, `description`, and `metadata` only. Harnesses differ, and a non-standard key can make the skill unloadable.
 - `description` states what the skill does, when to use it, and when not to. It is the only text most agents see before deciding to load the file.
-- Keep each rule in one owner document and link instead of restating. `test/docs.test.mjs` enforces the `typeScope` case specifically.
+- Keep each rule in one owner document and link instead of restating. `test/docs.test.mjs` enforces the `typeScope` and rule-conflict cases specifically.
 - Bump `revision` when the instructions change meaningfully, then run `doctor --installation` and update every pinned `--expect-skill-revision`.
 
 ## Releasing
@@ -69,8 +70,9 @@ The skill is vendored, so edits usually start in `bin/`/`lib/` and are copied in
 1. Update the version in `package.json` and both lockfiles.
 2. Bump the skill revision if instructions changed, and update every surface listed above.
 3. Run `npm test`, `npm run check`, `npm run build`.
-4. Push the tag `v<version>`. CI verifies the tag matches the package version, runs the suite, and creates the Release with the tarball.
-5. Publish to npm manually from `main`.
+4. Push the tag `v<version>`. CI verifies the tag matches the package version, runs the suite, creates the GitHub Release with the tarball, then publishes to npm from that same tag via OIDC trusted publishing (`npm publish --provenance`).
+
+Do not run `npm publish` locally: the workflow is the only publisher, so a local publish would ship without provenance and could race the tag. If the `publish` job fails after the Release was created, re-run that job rather than publishing by hand, so the provenance record matches the tag.
 
 The tarball and the npm package carry identical contents. Never publish the repository's `test/` or `docs/` directories.
 
