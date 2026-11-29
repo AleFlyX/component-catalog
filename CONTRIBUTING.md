@@ -9,7 +9,7 @@ npm ci
 npm test
 ```
 
-Node >= 22 is required. The only runtime dependency is TypeScript `5.9.3`, pinned in `package.json`; the CLI runs from source with no compilation.
+Node >= 22 is required. `package.json` pins TypeScript `7.0.2` and oxc-resolver `11.24.2`. npm installs their matching platform packages as optional dependencies. The CLI itself runs from source.
 
 ## Where things live
 

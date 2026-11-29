@@ -1,9 +1,14 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
-import ts from "typescript";
+import { ResolverFactory } from "oxc-resolver";
+import { API } from "typescript/unstable/sync";
+import * as ts from "typescript/unstable/ast";
 import { inside } from "./config.mjs";
 import { isJavaScript, isSourceFile } from "./files.mjs";
+import { scopeImports } from "./scoped-project.mjs";
+import { resolvedDeclarations } from "./source.mjs";
 
 export function filesBelow(directory, config, predicate = () => true, onSymlink = () => {}) {
   const result = [];
@@ -22,149 +27,250 @@ export function filesBelow(directory, config, predicate = () => true, onSymlink 
   return result.sort();
 }
 
-function createScopedTypeHost(workspace, options, config, files) {
-  const host = ts.createCompilerHost(options, true);
-  const resolveModule = (name, containing) =>
-    ts.resolveModuleName(name, containing, options, host).resolvedModule;
-  const baseFileExists = host.fileExists.bind(host);
-  const baseReadFile = host.readFile.bind(host);
-  const baseGetSourceFile = host.getSourceFile.bind(host);
-  const keep = (name) =>
-    name === "react" ||
-    name === "react-dom" ||
-    name.startsWith("react/") ||
-    name.startsWith("react-dom/");
-  const stubNames = new Map();
-  const virtual = new Map();
-  const stubbedFiles = new Set();
-  const virtualContents = new Map();
-  const moduleKey = (name, containing) => {
-    const resolved = ts.resolveModuleName(name, containing, options, host).resolvedModule;
-    return resolved?.resolvedFileName ?? name;
-  };
-  const addName = (key, name) => {
-    if (!stubNames.has(key)) stubNames.set(key, new Set());
-    if (name) stubNames.get(key).add(name);
-  };
-  for (const file of files) {
-    const text = fs.readFileSync(file, "utf8");
-    const source = ts.createSourceFile(
-      file,
-      text,
-      options.target ?? ts.ScriptTarget.Latest,
-      true,
-      file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
-    const visit = (node) => {
-      if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-        const name = node.moduleSpecifier.text;
-        const key = moduleKey(name, file);
-        const clause = node.importClause;
-        if (clause?.name) addName(key, "default");
-        if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-          const namespace = clause.namedBindings.name.text;
-          for (const match of text.matchAll(new RegExp(`\\b${namespace}\\.([A-Za-z_]\\w*)`, "g")))
-            addName(key, match[1]);
-        } else if (clause?.namedBindings) {
-          for (const element of clause.namedBindings.elements) addName(key, element.name.text);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  const stubPath = (key) => {
-    if (virtual.has(key)) return virtual.get(key);
-    const hash = crypto.createHash("sha1").update(key).digest("hex");
-    const file = path.join(workspace, ".component-catalog-stubs", `${hash}.d.ts`);
-    const reserved = new Set(["break","case","catch","class","const","continue","debugger","default","delete","do","else","enum","export","extends","false","finally","for","function","if","import","in","instanceof","new","null","return","super","switch","this","throw","true","try","typeof","var","void","while","with","yield","let","static","implements","interface","package","private","protected","public","await"]);
-    const names = [...(stubNames.get(key) ?? [])].filter(
-      (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) && !reserved.has(name),
-    );
-    const content = [
-      ...names.map((name) => `export const ${name}: any;`),
-      ...names.map((name) => `export type ${name} = any;`),
-      "declare const _default: any;",
-      "export default _default;",
-    ].join("\n");
-    virtual.set(key, file);
-    virtualContents.set(file, content);
-    return file;
-  };
-  host.resolveModuleNames = (names, containing) => names.map((name) => {
-    const resolved = resolveModule(name, containing);
-    if (keep(name)) return resolved;
-    if (!resolved) return undefined;
-    if (config.componentRoots.some((root) => inside(root.path, resolved.resolvedFileName))) return resolved;
-    stubbedFiles.add(containing);
-    return {
-      resolvedFileName: stubPath(resolved.resolvedFileName),
-      extension: ts.Extension.Dts,
-      isExternalLibraryImport: false,
-    };
+export function formatDiagnostics(diagnostics, workspace) {
+  return diagnostics
+    .map((diag) => {
+      const prefix = diag.fileName ? `${path.relative(workspace, diag.fileName)}: ` : "";
+      return `${prefix}TS${diag.code}: ${diag.text}`;
+    })
+    .join("\n");
+}
+
+export function projectGlobalDiagnostics(program, config) {
+  return relevantConfigDiagnostics(program.getGlobalDiagnostics(), config);
+}
+
+function relevantConfigDiagnostics(diagnostics, config) {
+  // A configured empty source tree is legitimate in v2.
+  return diagnostics.filter(({ code }) => config.configVersion !== 2 || ![18002, 18003].includes(code));
+}
+
+function availableConfigPath(tsconfig, label) {
+  const directory = path.dirname(tsconfig);
+  let suffix = 0;
+  let file;
+  do {
+    const name = suffix ? `${label}-${suffix}` : label;
+    file = path.join(directory, `.component-catalog.${name}.json`);
+    suffix++;
+  } while (fs.existsSync(file));
+  return file;
+}
+
+export function createModuleResolver(tsconfigPath) {
+  const resolver = new ResolverFactory({
+    tsconfig: { configFile: tsconfigPath, references: "auto" },
+    conditionNames: ["types", "import", "browser", "default"],
+    mainFields: ["types", "typings", "module", "main"],
+    extensions: [".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"],
+    extensionAlias: {
+      ".js": [".ts", ".tsx", ".d.ts", ".js"],
+      ".jsx": [".tsx", ".d.ts", ".jsx"],
+      ".mjs": [".mts", ".d.mts", ".mjs"],
+      ".cjs": [".cts", ".d.cts", ".cjs"],
+    },
+    symlinks: false,
+    builtinModules: true,
   });
-  host.fileExists = (file) => virtual.has(file) || baseFileExists(file);
-  host.readFile = (file) => virtualContents.get(file) ?? baseReadFile(file);
-  host.getSourceFile = (file, languageVersion, onError) => {
-    const content = virtualContents.get(file);
-    if (content !== undefined)
-      return ts.createSourceFile(file, content, languageVersion, true, ts.ScriptKind.TS);
-    return baseGetSourceFile(file, languageVersion, onError);
+  return (specifier, fromFile) => {
+    const clean = specifier.split("?")[0];
+    if (!clean) return undefined;
+    const res = resolver.sync(path.dirname(fromFile), clean);
+    if (res.path) return res.path;
+    if (res.builtin) return res.builtin.resolved;
+    return undefined;
   };
-  host.stubbedFiles = stubbedFiles;
-  return host;
 }
 
 export function createProject(config) {
   const workspace = config.projectRoot;
-  const diagnosticHost = {
-    getCanonicalFileName: (file) => file,
-    getCurrentDirectory: () => workspace,
-    getNewLine: () => "\n",
-  };
+  const realTsconfig = path.resolve(config.tsconfig);
   const configInputs = new Set();
-  const parsed = ts.getParsedCommandLineOfConfigFile(
-    config.tsconfig,
-    {},
-    {
-      ...ts.sys,
-      getCurrentDirectory: () => workspace,
+  let collectingConfigs = true;
+  const overlay = new Map();
+  const stubbedFiles = new Set();
+  const virtualConfigPath = availableConfigPath(realTsconfig, "tsconfig");
+  const api = new API({
+    cwd: workspace,
+    fs: {
+      fileExists: (file) => (overlay.has(file) ? true : undefined),
       readFile(file) {
-        if (inside(workspace, file) && file.endsWith(".json")) configInputs.add(file);
-        return ts.sys.readFile(file);
-      },
-      onUnRecoverableConfigFileDiagnostic(error) {
-        throw new Error(ts.formatDiagnostic(error, diagnosticHost));
+        if (
+          collectingConfigs &&
+          inside(workspace, file) &&
+          file.endsWith(".json") &&
+          fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+        )
+          configInputs.add(file);
+        return overlay.get(file);
       },
     },
-  );
-  // A configured empty source tree is legitimate in v2; malformed configs are not.
-  const configErrors = parsed.errors.filter(
-    (error) => !(config.configVersion === 2 && [18002, 18003].includes(error.code)),
-  );
-  if (configErrors.length) throw new Error(ts.formatDiagnostics(configErrors, diagnosticHost));
-  if (parsed.projectReferences?.length && !parsed.fileNames.length)
-    throw new Error(
-      `Solution-style compiler config ${path.relative(workspace, config.tsconfig)} contains references but no source files. Set the catalog's tsconfig to the owning application config (referenced: ${parsed.projectReferences.map((ref) => path.relative(workspace, ref.path)).join(", ")}); references do not inherit compiler options or aliases.`,
-    );
-  const discovered = filesBelow(config.sourceRoot, config, isSourceFile);
-  const allowJs = parsed.options.allowJs ?? parsed.options.checkJs ?? false;
-  const disabled = !allowJs && discovered.find((file) =>
-    isJavaScript(file) && config.componentRoots.some((root) => inside(root.path, file)));
-  if (disabled)
-    throw new Error(
-      `${path.relative(workspace, disabled)}: JavaScript component sources require allowJs. Point tsconfig at the project's jsconfig.json or a catalog-specific config with allowJs: true; preserve the application's compiler policy.`,
-    );
-  const files = discovered.filter((file) => allowJs || !isJavaScript(file));
-  // This tool never emits compiler output, including when the consumer config normally does.
-  parsed.options = { ...parsed.options, noEmit: true };
-  const host = config.typeScope === "componentRoots" ? createScopedTypeHost(workspace, parsed.options, config, files) : undefined;
-  const program = ts.createProgram([...new Set([...parsed.fileNames, ...files])], parsed.options, host);
-  const checker = program.getTypeChecker();
-  const sources = files.map((file) => program.getSourceFile(file));
-  if (sources.some((source) => !source))
-    throw new Error("TypeScript could not load every configured source file");
-  const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
-  const relative = (file) => path.relative(workspace, file).split(path.sep).join("/");
-  return { program, checker, sources, parsed, configInputs, diagnosticHost, rootFor, relative, host };
+  });
+
+  try {
+    let parsed;
+    try {
+      parsed = api.parseConfigFile(realTsconfig);
+    } catch (error) {
+      throw new Error(
+        `Cannot parse TypeScript config ${path.relative(workspace, realTsconfig)}: ${error.message}`,
+      );
+    }
+    collectingConfigs = false;
+    if (!parsed.fileNames.length) {
+      // ConfigResponse omits project references. Ask the same pinned compiler
+      // for its effective JSON only for empty configs (including solutions).
+      const tsc = fileURLToPath(new URL("bin/tsc", import.meta.resolve("typescript/package.json")));
+      const effective = JSON.parse(
+        execFileSync(process.execPath, [tsc, "--showConfig", "-p", realTsconfig], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      );
+      if (effective.references?.length)
+        throw new Error(
+          `Solution-style compiler config ${path.relative(workspace, realTsconfig)} contains references but no source files. Set the catalog's tsconfig to the owning application config (referenced: ${effective.references.map((ref) => ref.path).join(", ")}); references do not inherit compiler options or aliases.`,
+        );
+    }
+
+    const discovered = filesBelow(config.sourceRoot, config, isSourceFile);
+    const allowJs = Boolean(parsed.options.allowJs ?? parsed.options.checkJs ?? false);
+    const disabled =
+      !allowJs &&
+      discovered.find(
+        (file) =>
+          isJavaScript(file) && config.componentRoots.some((root) => inside(root.path, file)),
+      );
+    if (disabled) {
+      throw new Error(
+        `${path.relative(workspace, disabled)}: JavaScript component sources require allowJs. Point tsconfig at the project's jsconfig.json or a catalog-specific config with allowJs: true; preserve the application's compiler policy.`,
+      );
+    }
+    const files = discovered.filter((file) => allowJs || !isJavaScript(file));
+    parsed.options = { ...parsed.options, noEmit: true };
+
+    const resolveImport = createModuleResolver(realTsconfig);
+    const scoped = config.typeScope === "componentRoots";
+    const configuredFiles = scoped
+      ? parsed.fileNames.filter(
+          (f) => /\.d\.[cm]?ts$/.test(f) || config.componentRoots.some((r) => inside(r.path, f)),
+        )
+      : parsed.fileNames;
+    const allRootFiles = [...new Set([...configuredFiles, ...files])];
+    if (scoped) scopeImports(config, availableConfigPath(realTsconfig, "lookup"), allRootFiles, overlay, stubbedFiles);
+    function setVirtualConfig() {
+      overlay.set(
+        virtualConfigPath,
+        JSON.stringify({
+          extends: `./${path.basename(realTsconfig)}`,
+          compilerOptions: { noEmit: true },
+          files: allRootFiles,
+          include: [],
+          exclude: [],
+        }),
+      );
+    }
+    setVirtualConfig();
+
+    const initialSnapshot = api.updateSnapshot({
+      openProjects: allRootFiles.length ? [virtualConfigPath] : [realTsconfig],
+    });
+    const initialProject = initialSnapshot.getProject(allRootFiles.length ? virtualConfigPath : realTsconfig);
+    if (!initialProject) {
+      throw new Error(
+        `TypeScript could not open project ${path.relative(workspace, realTsconfig)}`,
+      );
+    }
+
+    const configErrors = relevantConfigDiagnostics(initialProject.program.getConfigFileParsingDiagnostics(), config);
+    if (configErrors.length) {
+      throw new Error(formatDiagnostics(configErrors, workspace));
+    }
+    const migrationErrors = initialProject.program.getProgramDiagnostics()
+      .filter(({ code }) => code === 5102 || code === 5090);
+    if (migrationErrors.length) {
+      const diagnostics = migrationErrors.map((diagnostic) => ({ ...diagnostic, fileName: realTsconfig }));
+      throw new Error(
+        `${formatDiagnostics(diagnostics, workspace)}\nRemove baseUrl and make paths targets relative to their declaring tsconfig (for example, start with './'). Replace bare imports that relied on baseUrl with explicit aliases or relative imports.`,
+      );
+    }
+
+    const { program, checker } = initialProject;
+    const sources = files.map((file) => program.getSourceFile(file));
+    if (sources.some((source) => !source)) {
+      throw new Error("TypeScript could not load every configured source file");
+    }
+
+    const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
+    const relative = (file) => path.relative(workspace, file).split(path.sep).join("/");
+
+    let snapshot = initialSnapshot;
+    let tsProject = initialProject;
+    function ensureSourceWithChecker(file, created = false) {
+      const existing = tsProject.program.getSourceFile(file);
+      if (existing) return { source: existing, checker: tsProject.checker };
+      allRootFiles.push(file);
+      setVirtualConfig();
+      const previous = snapshot;
+      snapshot = api.updateSnapshot({
+        ...(tsProject === initialProject && initialProject.configFileName !== virtualConfigPath
+          ? { openProjects: [virtualConfigPath] } : {}),
+        fileChanges: { changed: [virtualConfigPath], ...(created ? { created: [file] } : {}) },
+      });
+      if (previous !== initialSnapshot) previous.dispose();
+      tsProject = snapshot.getProject(virtualConfigPath);
+      if (!tsProject) throw new Error(`TypeScript could not update project ${relative(realTsconfig)}`);
+      return {
+        source: tsProject.program.getSourceFile(file),
+        checker: tsProject.checker,
+      };
+    }
+
+    // Probe proposed imports with the same compiler rules as an actual example.
+    // A sibling virtual file preserves package scope and never enters enrollment.
+    const probes = new Map();
+    function resolveImportInCompiler(specifier, fromFile, dynamic) {
+      const directory = path.dirname(fromFile);
+      const extension = path.extname(fromFile);
+      const key = JSON.stringify([directory, extension, specifier, dynamic]);
+      if (!probes.has(key)) {
+        let file;
+        let suffix = probes.size;
+        do {
+          file = path.join(directory, `.component-catalog-import-${suffix++}${extension}`);
+        } while (overlay.has(file) || fs.existsSync(file));
+        const literal = JSON.stringify(specifier);
+        overlay.set(file, dynamic ? `void import(${literal});` : `import ${literal};`);
+        const probe = ensureSourceWithChecker(file, true);
+        const statement = probe.source?.statements[0];
+        const moduleSpecifier = statement && (dynamic
+          ? statement.expression.expression.arguments[0]
+          : statement.moduleSpecifier);
+        const symbol = moduleSpecifier && probe.checker.getSymbolAtLocation(moduleSpecifier);
+        probes.set(key, resolvedDeclarations(symbol).find(ts.isSourceFile)?.fileName);
+      }
+      return probes.get(key);
+    }
+
+    return {
+      program,
+      checker,
+      rootFiles: initialProject.rootFiles,
+      sources,
+      parsed,
+      configInputs,
+      stubbedFiles,
+      resolveImport,
+      resolveImportInCompiler,
+      ensureSourceWithChecker,
+      rootFor,
+      relative,
+      close() {
+        api.close();
+      },
+    };
+  } catch (error) {
+    api.close();
+    throw error;
+  }
 }

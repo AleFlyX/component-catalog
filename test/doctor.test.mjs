@@ -37,7 +37,7 @@ test("installation doctor works before configuration and rejects mismatched skil
   const good = json(run(cwd, ["doctor", "--installation", "--expect-version", version.version]));
   assert.equal(good.status, "pass");
   assert.equal(good.config, null);
-  assert.equal(good.runtime.typescript, "5.9.3");
+  assert.equal(good.runtime.typescript, manifest.dependencies.typescript);
   const bad = json(run(cwd, ["doctor", "--installation", "--expect-version", "0.1.0"]), 1);
   assert.equal(bad.checks.find((item) => item.id === "cli-version").status, "fail");
   assert.equal(

@@ -114,7 +114,7 @@ export async function doctor({
       ? `Bundled instructions differ from the pinned content (${versionInfo.skillContent}). A matching revision number does not prove matching instructions; replace the complete skill from the intended source.`
       : "Content digest of the bundled SKILL.md and references; pass --expect-skill-content to pin it.",
   );
-  let ts;
+  let runtimeReady = false;
   add(
     "skill-revision",
     versionInfo.skillRevision !== null &&
@@ -124,18 +124,23 @@ export async function doctor({
     "Checks the SKILL.md bundled with this executable, not other installed copies. Missing/older instructions require replacing the complete skill from the intended pinned source; do not change revision numbers to bypass this check.",
   );
   try {
-    ts = (await import("typescript")).default;
+    const ts = (await import("typescript")).default;
     runtime.typescript = ts.version;
+    const { API } = await import("typescript/unstable/sync");
+    await import("typescript/unstable/ast");
+    new API({ cwd: process.cwd() }).close();
+    await import("oxc-resolver");
+    runtimeReady = ts.version === manifest.dependencies.typescript;
     add(
       "typescript",
-      ts.version === manifest.dependencies.typescript ? "pass" : "fail",
-      "The CLI dependency must match its package manifest. Run npm ci --ignore-scripts in the installed skill's scripts directory (or npm ci in the tool checkout).",
+      runtimeReady ? "pass" : "fail",
+      "The TypeScript version must match the CLI manifest, and native compiler and resolver packages must load. Run npm ci --ignore-scripts in the installed skill's scripts directory (or npm ci in the tool checkout).",
     );
   } catch {
     add(
       "typescript",
       "fail",
-      "Cannot load the CLI TypeScript dependency. Run npm ci --ignore-scripts in the installed skill's scripts directory, or restore the tool checkout/pinned local package.",
+      "Cannot load the CLI compiler or resolver dependencies for this platform. Run npm ci --ignore-scripts in the installed skill's scripts directory, or restore the tool checkout/pinned local package.",
     );
   }
 
@@ -170,18 +175,20 @@ export async function doctor({
       } catch (error) {
         add("paths", "fail", error.message);
       }
-      if (pathsReady && ts) {
+      if (pathsReady && runtimeReady) {
+        let project;
         try {
-          const { createProject } = await import("./project.mjs");
+          const { createProject, projectGlobalDiagnostics } = await import("./project.mjs");
           const { unresolvedImports } = await import("./dependencies.mjs");
-          const { program, checker, sources } = createProject(config);
+          project = createProject(config);
+          const { program, checker, sources, resolveImport } = project;
           const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
           const diagnostics = [
-            ...program.getOptionsDiagnostics(),
-            ...program.getGlobalDiagnostics(),
+            ...program.getProgramDiagnostics(),
+            ...projectGlobalDiagnostics(program, config),
             ...program.getSemanticDiagnostics().filter((item) => dependencies.has(item.code)),
           ];
-          const unresolved = unresolvedImports(sources, checker, program.getCompilerOptions());
+          const unresolved = unresolvedImports(sources, checker, resolveImport);
           const missing = unresolved[0];
           add(
             "project-dependencies",
@@ -189,11 +196,13 @@ export async function doctor({
             missing
               ? `Cannot resolve static import ${missing.module} at ${missing.sourcePath}:${missing.line}. Restore dependencies or correct the compiler config; doctor makes no changes.`
               : diagnostics.length
-              ? `${diagnostics.length} dependency/config diagnostic(s). First: ${ts.flattenDiagnosticMessageText(diagnostics[0].messageText, " ")}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`
-              : "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
+                ? `${diagnostics.length} dependency/config diagnostic(s). First: ${diagnostics[0].text}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`
+                : "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
           );
         } catch (error) {
           add("project-dependencies", "fail", error.message);
+        } finally {
+          project?.close();
         }
       } else add("project-dependencies", "not_run", "Resolve failed path/TypeScript checks first.");
       if (fs.existsSync(config.catalog)) {

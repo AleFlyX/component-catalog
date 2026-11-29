@@ -12,12 +12,12 @@ It is **not** a UI documentation site, a runtime component library, or an MCP se
 
 | | |
 | --- | --- |
-| CLI | `0.5.1` |
-| Skill revision | `16` |
+| CLI | `0.6.0` |
+| Skill revision | `17` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
-| Runtime dependency | TypeScript `5.9.3` only |
+| Runtime dependencies | TypeScript `7.0.2`, oxc-resolver `11.24.2` |
 | License | [MIT](LICENSE) |
 
 <details>
@@ -57,14 +57,21 @@ npm install @codecantbuild/component-catalog
 npx @codecantbuild/component-catalog --version
 ```
 
-Or install the GitHub Release tarball, which has identical contents and needs no registry:
+Or install the GitHub Release tarball for the desired version. npm still needs the runtime dependencies from its registry or cache.
 
 ```bash
-npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.1/codecantbuild-component-catalog-0.5.1.tgz
+npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.6.0/codecantbuild-component-catalog-0.6.0.tgz
 ./node_modules/.bin/component-catalog --version
 ```
 
 Pushing a `v*` tag runs the suite, verifies the tag matches the package version and creates the GitHub Release; a second job then publishes that same tag to npm via OIDC trusted publishing with provenance. Publishing is not a manual step, but it is a separate job: if it fails, the Release already exists and the job is re-run (see [CONTRIBUTING.md](CONTRIBUTING.md#releasing)).
+
+### Upgrading to 0.6.0
+
+This release includes the CLI and skill changes prepared for the unpublished 0.5.1.
+
+- Regenerate every existing catalog once after upgrading. The TypeScript version is part of `sourceDigest`, so `check` reports `CATALOG_STALE` until you run `generate` again.
+- TypeScript 7 rejects `baseUrl` and non-relative `paths` targets. Follow the compiler configuration migration steps if `doctor`, `audit`, `generate` or `check` reports `TS5102` or `TS5090`. [Setup guide](skills/component-catalog/references/setup.md#typescript-7-compiler-config-migration)
 
 ## Quick start
 
@@ -72,7 +79,7 @@ Five minutes from a checkout to a queryable catalog. `examples/basic` is a minim
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
+node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -197,7 +204,7 @@ Copy the **whole** [skills/component-catalog](skills/component-catalog/SKILL.md)
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
+  doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
 ```
 
 The skill routes by intent: an ordinary query never loads the setup workflow, and a missing configuration is not permission to initialize a catalog. When scope is unclear the agent presents candidate directories, counts and a recommendation before asking.
@@ -261,7 +268,7 @@ For installation detail, configuration contract, boundaries and troubleshooting,
 ## Development
 
 ```bash
-npm test        # 119 tests
+npm test        # 123 tests
 npm run check   # syntax on the real CLI, then tests
 npm run build   # packaging manifest
 ```

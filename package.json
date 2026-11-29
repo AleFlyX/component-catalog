@@ -1,6 +1,6 @@
 {
   "name": "@codecantbuild/component-catalog",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": false,
   "license": "MIT",
   "publishConfig": {
@@ -43,7 +43,8 @@
     "component": "node bin/component-catalog.mjs"
   },
   "dependencies": {
-    "typescript": "5.9.3"
+    "oxc-resolver": "11.24.2",
+    "typescript": "7.0.2"
   },
   "engines": {
     "node": ">=22"

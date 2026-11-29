@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
 import test from "node:test";
 import { loadConfig } from "../skills/component-catalog/scripts/lib/config.mjs";
 import { auditProject } from "../skills/component-catalog/scripts/lib/audit.mjs";
@@ -12,6 +11,7 @@ import { get } from "../skills/component-catalog/scripts/lib/query.mjs";
 import { loadCatalog } from "../skills/component-catalog/scripts/lib/catalog.mjs";
 
 const cli = fileURLToPath(new URL("../bin/component-catalog.mjs", import.meta.url));
+const tsc = fileURLToPath(new URL("bin/tsc", import.meta.resolve("typescript/package.json")));
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "atlas relative imports "));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -54,16 +54,16 @@ function ok(result) {
   assert.equal(result.stderr, "");
   return JSON.parse(result.stdout);
 }
-function typecheck(f, emit = false) {
-  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(f.root, "tsconfig.json"),
-    { noEmit: !emit, ...(emit ? { outDir: path.join(f.root, "out") } : {}) },
-    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: (d) => assert.fail(ts.flattenDiagnosticMessageText(d.messageText, " ")) });
-  const program = ts.createProgram(parsed.fileNames, parsed.options);
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  assert.equal(diagnostics.length, 0, ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-    getCurrentDirectory: () => f.root, getCanonicalFileName: (x) => x, getNewLine: () => "\n",
-  }));
-  return program;
+function typecheck(f, { emit = false } = {}) {
+  const args = [tsc, "-p", path.join(f.root, "tsconfig.json"), "--noEmit", String(!emit)];
+  if (emit) {
+    const { rootDir = "src", allowImportingTsExtensions } = f.compiler.compilerOptions;
+    args.push("--rootDir", path.resolve(f.root, rootDir), "--outDir", path.join(f.root, "out"));
+    if (allowImportingTsExtensions) args.push("--rewriteRelativeImportExtensions", "true");
+  }
+  const result = spawnSync(process.execPath, args, { cwd: f.root, encoding: "utf8" });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
 }
 
 test("relative imports work without aliases, retain context and typecheck from multiple caller locations", (t) => {
@@ -116,7 +116,7 @@ test("relative import extension policies support NodeNext and explicit TS import
   const js = ok(f.run(["get", "ui.Button", "--from", "src/Consumer.ts"])).component;
   assert.equal(js.importPath, "./ui/Button.js");
   f.write("src/Consumer.ts", `import Button from ${JSON.stringify(js.importPath)}; export const value = Button({ label: "ESM" });`);
-  assert.equal(typecheck(f, true).emit().emitSkipped, false);
+  typecheck(f, { emit: true });
   const executed = spawnSync(process.execPath, ["--input-type=module", "-e",
     `import { value } from ${JSON.stringify(pathToFileURL(path.join(f.root, "out/Consumer.js")).href)}; console.log(value.label);`],
     { encoding: "utf8" });
@@ -132,7 +132,8 @@ test("relative import extension policies support NodeNext and explicit TS import
   assert.equal(explicit.id, js.id);
   assert.equal(explicit.importPath, "./ui/Button.ts");
   f.write("src/Consumer.ts", `import Button from ${JSON.stringify(explicit.importPath)}; export const value = Button({ label: "TS" });`);
-  typecheck(f);
+  typecheck(f, { emit: true });
+  assert.match(fs.readFileSync(path.join(f.root, "out/Consumer.js"), "utf8"), /["']\.\/ui\/Button\.js["']/);
 });
 
 test("invented and misdirected module prefixes fail before publishing, while real aliases work", (t) => {
@@ -227,7 +228,7 @@ test("JSX import extensions follow emitted files for preserve and transform mode
     const component = get(audit.catalog, "ui.Button", undefined, undefined, "src/Consumer.ts").component;
     assert.equal(component.importPath, `./ui/Button.${suffix}`);
     f.write("src/Consumer.ts", `import Button from ${JSON.stringify(component.importPath)}; console.log(Button({ label: "Emitted" }).label);`);
-    assert.equal(typecheck(f, true).emit().emitSkipped, false);
+    typecheck(f, { emit: true });
     assert.ok(fs.existsSync(path.join(f.root, `out/ui/Button.${suffix}`)));
     const result = spawnSync(process.execPath, [path.join(f.root, "out/Consumer.js")], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
@@ -251,7 +252,7 @@ test("suggested module imports accept forwarding aliases and package subpaths", 
     assert.deepEqual(auditProject(f.config()).issues, []);
     typecheck(f);
     if (prefix === "#ui") {
-      typecheck(f, true).emit();
+      typecheck(f, { emit: true });
       const result = spawnSync(process.execPath, [path.join(f.root, "out/previews/Button.js")], { encoding: "utf8" });
       assert.equal(result.status, 0, result.stderr);
     }
@@ -270,10 +271,12 @@ test("NodeNext dynamic imports use import conditions from CommonJS examples", (t
   const audit = auditProject(f.config());
   assert.deepEqual(audit.issues, []);
   assert.equal(get(audit.catalog, "ui.Button").component.importPath, "#ui/Button");
-  typecheck(f, true).emit();
+  typecheck(f, { emit: true });
   const result = spawnSync(process.execPath, ["-e", `require(${JSON.stringify(path.join(f.root, "out/previews/Button.js"))}).example().then(value => console.log(value.label));`], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "Dynamic");
+  f.write("src/previews/Button.ts", 'export async function example() { return (await import("../ui/Button.js")).Button({ label: "Dynamic" }); }');
+  assert.deepEqual(auditProject(f.config()).issues, []);
 });
 
 test("preserved TS suffixes require compiler support before suggesting new imports", (t) => {
@@ -287,10 +290,10 @@ test("preserved TS suffixes require compiler support before suggesting new impor
   assert.deepEqual(audit.issues, []);
   const specifier = get(audit.catalog, "ui.Button", undefined, undefined, "src/Consumer.ts").component.importPath;
   f.write("src/Consumer.ts", `import Button from ${JSON.stringify(specifier)}; console.log(Button({ label: "Rewritten" }).label);`);
-  f.compiler.compilerOptions.module = "CommonJS";
-  f.compiler.compilerOptions.moduleResolution = "Node";
+  f.compiler.compilerOptions.module = "NodeNext";
+  f.compiler.compilerOptions.moduleResolution = "NodeNext";
   f.write("tsconfig.json", f.compiler);
-  typecheck(f, true).emit();
+  typecheck(f, { emit: true });
   const result = spawnSync(process.execPath, [path.join(f.root, "out/Consumer.js")], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "Rewritten");
@@ -319,7 +322,7 @@ test("unused package facades outside sourceRoot can be validated without expandi
   assert.deepEqual(fs.readFileSync(facade), before);
   assert.equal(fs.existsSync(path.join(f.root, "out")), false);
   f.write("src/Consumer.ts", `import Button from ${JSON.stringify(specifier)}; console.log(Button({ label: "Public" }).label);`);
-  typecheck(f, true).emit();
+  typecheck(f, { emit: true });
   const result = spawnSync(process.execPath, [path.join(f.root, "out/src/Consumer.js")], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "Public");
@@ -348,7 +351,7 @@ test("forwarding chains reject ambiguous stars but allow an explicit source sele
   f.write("src/public/Button.js", 'export * from "../barrel.js"; export { Button } from "../ui/Button.js";');
   assert.deepEqual(auditProject(f.config()).issues, []);
   f.write("src/Consumer.ts", 'import { Button } from "#ui/Button"; console.log(Button({ label: "Selected" }).label);');
-  typecheck(f, true).emit();
+  typecheck(f, { emit: true });
   const result = spawnSync(process.execPath, [path.join(f.root, "out/Consumer.js")], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "Selected");

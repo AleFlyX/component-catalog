@@ -40,14 +40,19 @@ export function auditProject(config, { stored = true, freshness = false } = {}) 
     );
   validateGenerationPaths(config);
   const project = createProject(config);
-  const result = inventory(config, project);
-  const { issues, counts } = result;
+  let result;
   let catalog;
   try {
-    catalog = generateCatalog(config, { project, issues });
-  } catch (error) {
-    issues.push({ code: "GENERATION_INVALID", message: error.message });
+    result = inventory(config, project);
+    try {
+      catalog = generateCatalog(config, { project, issues: result.issues });
+    } catch (error) {
+      result.issues.push({ code: "GENERATION_INVALID", message: error.message });
+    }
+  } finally {
+    project.close();
   }
+  const { issues, counts } = result;
   const expected = catalog ? JSON.stringify(catalog, null, 2) + "\n" : undefined;
   if (stored) {
     if (fs.existsSync(config.catalog)) {

@@ -215,7 +215,7 @@ test("verify --suggest rejects an empty catalog", (t) => {
     JSON.stringify({
       schemaVersion: 7,
       sourceDigest: `sha256:${"0".repeat(64)}`,
-      typescriptVersion: "5.9.3",
+      typescriptVersion: catalog.typescriptVersion,
       components: [],
     }),
   );

@@ -1,7 +1,7 @@
 ---
 name: component-catalog
 metadata:
-  revision: "16"
+  revision: "17"
 description: Configure, query and maintain a local React component catalog from JavaScript or TypeScript. Use for requested catalog setup, reusable component selection, or component changes in configured roots. Unrelated business work does not require catalog setup or migration.
 ---
 
@@ -91,10 +91,10 @@ For setup, decide in this order: component roots and enrollment, `typeScope`, vo
 
 ## Installation and upgrade diagnosis
 
-Skill revision **16** targets CLI **0.5.1**. For authorized installation/upgrade, use the active bundled entry:
+Skill revision **17** targets CLI **0.6.0**. For authorized installation/upgrade, use the active bundled entry:
 
 ```bash
-node <skill-directory>/scripts/bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16 --expect-skill-content sha256:<digest>
+node <skill-directory>/scripts/bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17 --expect-skill-content sha256:<digest>
 ```
 
 `--expect-skill-content` pins the digest of the bundled instruction files (`SKILL.md` plus `references/*.md`; any other `.md` under the skill directory also feeds it, except the skill-root `README.md`). `--version` prints the current `skillContent`, which is the value to pin. Revision numbers are shared names: a fork that splits a section into a new reference file keeps the number while changing the instructions, and `--expect-skill-revision` cannot tell the two apart. Pin the digest whenever a downstream copy may be locally adapted, and record it beside the checkout.

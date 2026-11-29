@@ -90,6 +90,100 @@ export function ${name}({ label }: { label: string }) { return label; }
   };
 }
 
+test("removed baseUrl and non-relative paths fail with compiler configuration guidance", (t) => {
+  const f = fixture(t);
+  f.add("Button");
+  const options = { module: "ESNext", moduleResolution: "Bundler" };
+  for (const [compilerOptions, codes] of [
+    [{ ...options, baseUrl: "." }, [5102]],
+    [{ ...options, baseUrl: ".", paths: { "@widgets/*": ["client/ui/*"] } }, [5102, 5090]],
+    [{ ...options, paths: { "@widgets/*": ["client/ui/*"] } }, [5090]],
+  ]) {
+    f.write("tsconfig.json", { compilerOptions, include: ["client"] });
+    for (const command of ["generate", "audit", "check"]) {
+      const result = f.run([command]);
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+      for (const code of codes) assert.match(result.stderr, new RegExp(`tsconfig\\.json: TS${code}`));
+      assert.match(result.stderr, /paths.*\.\//);
+    }
+    const doctor = json(f.run(["doctor"]), 1);
+    assert.match(doctor.checks.find((check) => check.id === "project-dependencies").message, /TS(?:5102|5090)/);
+  }
+  f.write("tsconfig.json", {
+    compilerOptions: { ...options, paths: { "@widgets/*": ["./client/ui/*"] } },
+    include: ["client"],
+  });
+  assert.equal(json(f.run(["generate"])).components, 1);
+  assert.equal(json(f.run(["check"])).status, "pass");
+});
+
+test("a valid empty source tree passes but a broken compiler config cannot pass audit", (t) => {
+  const f = fixture(t);
+  const tsconfig = { files: [], include: ["client"] };
+  f.write("tsconfig.json", tsconfig);
+  assert.equal(json(f.run(["generate"])).components, 0);
+  assert.equal(json(f.run(["check"])).status, "pass");
+  f.write("tsconfig.json", { ...tsconfig, extends: "./missing-base.json" });
+  const result = f.run(["audit"]);
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /missing-base\.json/);
+});
+
+test("freshness follows JSONC compiler config inputs through nested extends", (t) => {
+  const f = fixture(t);
+  f.add("Button");
+  f.raw.tsconfig = ".component-catalog.tsconfig.json";
+  f.write("component-catalog.config.json", f.raw);
+  f.write(f.raw.tsconfig, '{ /* project config */ "extends": "./policies/base.json", "include": ["client"], }');
+  f.write("policies/base.json", '{ "extends": "../shared/compiler.json" }');
+  const policy = f.write("shared/compiler.json", {
+    compilerOptions: {
+      strict: true,
+      module: "ESNext",
+      moduleResolution: "Bundler",
+      paths: { "@widgets/*": ["../client/ui/*"] },
+    },
+  });
+  json(f.run(["generate"]));
+  assert.equal(json(f.run(["check"])).status, "pass");
+  fs.appendFileSync(policy, "\n// inherited compiler policy\n");
+  assert.ok(json(f.run(["check"]), 1).issues.some((issue) => issue.code === "CATALOG_STALE"));
+  json(f.run(["generate"]));
+  assert.equal(json(f.run(["check"])).status, "pass");
+});
+
+test("componentRoots resolves @types packages and diagnoses extensionless NodeNext ESM imports", (t) => {
+  const f = fixture(t);
+  f.raw.typeScope = "componentRoots";
+  f.raw.componentRoots[0].importPrefix = null;
+  f.write("component-catalog.config.json", f.raw);
+  f.write("node_modules/@types/remote-lib/index.d.ts", "export type Remote = number;");
+  const button = f.component("Button").replace("label: string", "label: string; remote?: Remote");
+  f.write("client/ui/Button.ts", `import type { Remote } from "remote-lib";\n${button}`);
+  f.write("client/demo/Button.ts", 'import { Button } from "../ui/Button"; Button({label: "demo"});');
+  json(f.run(["generate"]));
+  assert.equal(json(f.run(["get", "library.Button", "--prop", "remote"])).component.prop.displayType, "any");
+
+  f.raw.componentRoots[0].importExtension = "js";
+  f.write("package.json", { type: "module" });
+  f.write("tsconfig.json", { compilerOptions: { module: "NodeNext", strict: true }, include: ["client"] });
+  f.write("server.ts", "export type Remote = number; export type Extra = string;");
+  f.write("client/demo/Button.ts", 'import { Button } from "../ui/Button.js"; Button({label: "demo"});');
+  const imports = 'import type { Remote } from "../../server";\nimport type { Extra } from "../../server.js";\n';
+  f.write("client/ui/Button.ts", imports + button);
+  for (const typeCheck of ["strict", "partial"]) {
+    f.write("component-catalog.config.json", { ...f.raw, typeCheck });
+    const result = f.run(["generate"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /TS2835/);
+  }
+  f.write("client/ui/Button.ts", imports.replace('"../../server"', '"../../server.js"') + button);
+  json(f.run(["generate"]));
+  assert.equal(json(f.run(["get", "library.Button", "--prop", "remote"])).component.prop.displayType, "any");
+});
+
 test("reuse boundaries flow from root policy into all queries and changes invalidate snapshots", (t) => {
   const f = fixture(t);
   f.add("Selector");
@@ -863,6 +957,8 @@ test("solution configs point to the owning app and composite analysis retains de
   assert.deepEqual(fs.readFileSync(path.join(f.root, "tsconfig.app.json")), before);
   assert.equal(fs.existsSync(path.join(f.root, "tsconfig.app.tsbuildinfo")), false);
   assert.equal(fs.existsSync(path.join(f.root, "client/model/Props.js")), false);
+  f.write("client/model/Unreferenced.ts", 'export const broken: number = "not a number";');
+  assert.match(f.run(["generate"]).stderr, /Unreferenced\.ts: TS2322/);
 });
 
 test("unsupported files, symlinks and syntax failures cannot become an empty pass", (t) => {

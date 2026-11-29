@@ -12,12 +12,12 @@
 
 | | |
 | --- | --- |
-| CLI | `0.5.1` |
-| Skill revision | `16` |
+| CLI | `0.6.0` |
+| Skill revision | `17` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
-| 唯一运行依赖 | TypeScript `5.9.3` |
+| 运行依赖 | TypeScript `7.0.2`、oxc-resolver `11.24.2` |
 | License | [MIT](LICENSE) |
 
 <details>
@@ -57,14 +57,21 @@ npm install @codecantbuild/component-catalog
 npx @codecantbuild/component-catalog --version
 ```
 
-也可以安装 GitHub Release 分发的 tarball，内容与 npm 包一致，不依赖 registry：
+也可以安装指定版本的 GitHub Release tarball。npm 仍需从 registry 或本地缓存安装运行依赖。
 
 ```bash
-npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.1/codecantbuild-component-catalog-0.5.1.tgz
+npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.6.0/codecantbuild-component-catalog-0.6.0.tgz
 ./node_modules/.bin/component-catalog --version
 ```
 
 推送 `v*` tag 后，CI 运行测试、校验 tag 与包版本一致并创建带 tarball 的 GitHub Release；随后另一个 job 用同一个 tag 通过 OIDC 可信发布（带 provenance）发到 npm。发布不是手动步骤，但是独立的 job：它失败时 Release 已经存在，重跑该 job 即可（见 [CONTRIBUTING.md](CONTRIBUTING.md#releasing)）。
+
+### 升级到 0.6.0
+
+这个版本一并纳入了为 0.5.1 准备的 CLI 和 Skill 改动。0.5.1 从未发布。
+
+- 升级后运行一次 `generate`，重新生成所有已有目录。TypeScript 版本参与计算 `sourceDigest`，重新生成前运行 `check` 会报 `CATALOG_STALE`。
+- TypeScript 7 会拒绝 `baseUrl` 和非相对的 `paths` 目标。若 `doctor`、`audit`、`generate` 或 `check` 报 `TS5102` 或 `TS5090`，按迁移步骤处理编译器配置。[配置指南](skills/component-catalog/references/setup.md#typescript-7-compiler-config-migration)
 
 ## 5 分钟上手
 
@@ -72,7 +79,7 @@ npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
+node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -197,7 +204,7 @@ export function BusinessForm(props: { disabled?: boolean }) { /* ... */ }
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.5.1 --expect-skill-revision 16
+  doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
 ```
 
 skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不等于允许自动初始化。范围不明确时，Agent 先给出候选目录、数量和推荐理由，再询问。
@@ -261,7 +268,7 @@ skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不�
 ## 开发
 
 ```bash
-npm test        # 119 个测试
+npm test        # 123 个测试
 npm run check   # 语法检查（真实 CLI）+ 测试
 npm run build   # 打包清单
 ```

@@ -1,7 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
-import { compare, declarationShape, isCatalogMarked, catalogDecision, localDeclaration, defaultReference } from "./source.mjs";
+import { API } from "typescript/unstable/sync";
+import * as ts from "typescript/unstable/ast";
+import {
+  compare,
+  declarationShape,
+  isCatalogMarked,
+  catalogDecision,
+  localDeclaration,
+  defaultReference,
+} from "./source.mjs";
 import { isSourceFile } from "./files.mjs";
 
 const namedCandidate = (name) =>
@@ -11,7 +19,7 @@ const normalize = (value) => value.normalize("NFKC").toLowerCase();
 
 function candidateNames(node) {
   const marked = isCatalogMarked(node);
-  const flags = ts.getCombinedModifierFlags(node);
+  const flags = node.modifierFlags ?? 0;
   if (marked || catalogDecision(node).ignored) {
     const name = ts.isVariableStatement(node)
       ? node.declarationList.declarations[0]?.name
@@ -73,8 +81,6 @@ function missingMetadata(node) {
   return missing;
 }
 
-// This deliberately needs neither a config, a catalog nor installed frontend dependencies.
-// It inventories syntactic candidates; generation remains the semantic validation step.
 export function scan(
   directory,
   { limit = 20, offset = 0, summary = false, query, brief = false } = {},
@@ -88,10 +94,10 @@ export function scan(
     throw new Error(`Scan directory does not exist or is not a directory: ${root}`);
   const candidates = [];
   const searchable = new Map();
-  let files = 0;
+  const discoveredFiles = [];
   let skippedDirectories = 0;
   let skippedSymlinks = 0;
-  function walk(folder) {
+  function collectFiles(folder) {
     for (const entry of fs
       .readdirSync(folder, { withFileTypes: true })
       .sort((a, b) => compare(a.name, b.name))) {
@@ -102,26 +108,33 @@ export function scan(
       }
       if (entry.isDirectory()) {
         if (["node_modules", ".git"].includes(entry.name)) skippedDirectories++;
-        else walk(file);
+        else collectFiles(file);
       } else if (entry.isFile() && isSourceFile(file)) {
-        files++;
+        discoveredFiles.push(file);
+      }
+    }
+  }
+  collectFiles(root);
+  const files = discoveredFiles.length;
+  if (discoveredFiles.length) {
+    const api = new API({ cwd: root });
+    try {
+      const snapshot = api.updateSnapshot({ openFiles: discoveredFiles });
+      for (const file of discoveredFiles) {
         const relative = path.relative(root, file).split(path.sep).join("/");
-        const source = ts.createSourceFile(
-          file,
-          fs.readFileSync(file, "utf8"),
-          ts.ScriptTarget.Latest,
-          true,
-        );
-        if (source.parseDiagnostics.length) {
-          const first = source.parseDiagnostics[0];
-          const { line } = source.getLineAndCharacterOfPosition(first.start ?? 0);
+        const project = snapshot.getDefaultProjectForFile(file) ?? snapshot.getProjects()[0];
+        const source = project?.program.getSourceFile(file);
+        if (!source) throw new Error(`${relative}: TypeScript could not load source file`);
+        const syntaxDiagnostics = project.program.getSyntacticDiagnostics(file);
+        if (syntaxDiagnostics.length) {
+          const first = syntaxDiagnostics[0];
+          const { line } = source.getLineAndCharacterOfPosition(first.pos ?? 0);
           throw new Error(
-            `${relative}:${line + 1}: cannot scan invalid JavaScript/TypeScript syntax; ${ts.flattenDiagnosticMessageText(first.messageText, " ")}`,
+            `${relative}:${line + 1}: cannot scan invalid JavaScript/TypeScript syntax; ${first.text}`,
           );
         }
         const seen = new Set();
         const visit = (node) => {
-          // Nested/private declarations are surfaced only when already explicitly marked.
           const names =
             node.parent === source || isCatalogMarked(node) || catalogDecision(node).ignored
               ? candidateNames(node)
@@ -143,7 +156,11 @@ export function scan(
               )
                 target = localDeclaration(source, exportName) ?? node;
             }
-            if (ts.isExportAssignment(node) && !node.isExportEquals && defaultReference(node.expression)) {
+            if (
+              ts.isExportAssignment(node) &&
+              !node.isExportEquals &&
+              defaultReference(node.expression)
+            ) {
               const reference = defaultReference(node.expression);
               target = localDeclaration(source, reference.text) ?? node;
               if (target !== node) exportName = reference.text;
@@ -191,13 +208,14 @@ export function scan(
                   .join(" "),
               });
           }
-          ts.forEachChild(node, visit);
+          node.forEachChild(visit);
         };
         visit(source);
       }
+    } finally {
+      api.close();
     }
   }
-  walk(root);
   const groups = new Map();
   for (const item of candidates) {
     const directory = item.sourcePath.includes("/") ? item.sourcePath.split("/")[0] : ".";
