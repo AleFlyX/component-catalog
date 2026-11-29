@@ -126,9 +126,9 @@ export async function doctor({
   try {
     const ts = (await import("typescript")).default;
     runtime.typescript = ts.version;
-    const { API } = await import("typescript/unstable/sync");
+    const { createCompiler } = await import("./compiler.mjs");
     await import("typescript/unstable/ast");
-    new API({ cwd: process.cwd() }).close();
+    createCompiler({ cwd: process.cwd() }).close();
     await import("oxc-resolver");
     runtimeReady = ts.version === manifest.dependencies.typescript;
     add(

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { API } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
+import { createCompiler } from "./compiler.mjs";
 import { inside } from "./config.mjs";
 import { resolvedDeclarations } from "./source.mjs";
 
@@ -19,7 +19,7 @@ export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles)
     include: [],
     exclude: [],
   });
-  const api = new API({
+  const api = createCompiler({
     cwd: config.projectRoot,
     fs: {
       fileExists: (file) => (file === lookupConfig ? true : undefined),

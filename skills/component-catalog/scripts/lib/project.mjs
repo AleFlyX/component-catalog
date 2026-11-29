@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ResolverFactory } from "oxc-resolver";
-import { API } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
+import { createCompiler } from "./compiler.mjs";
 import { inside } from "./config.mjs";
 import { isJavaScript, isSourceFile } from "./files.mjs";
 import { scopeImports } from "./scoped-project.mjs";
@@ -90,7 +90,7 @@ export function createProject(config) {
   const overlay = new Map();
   const stubbedFiles = new Set();
   const virtualConfigPath = availableConfigPath(realTsconfig, "tsconfig");
-  const api = new API({
+  const api = createCompiler({
     cwd: workspace,
     fs: {
       fileExists: (file) => (overlay.has(file) ? true : undefined),

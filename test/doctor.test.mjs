@@ -23,6 +23,24 @@ function json(result, status = 0) {
   return JSON.parse(result.stdout);
 }
 
+test("doctor keeps stderr clean during compiler shutdown", (t) => {
+  const cwd = fixture(t);
+  const hook = path.join(cwd, "compiler-shutdown.mjs");
+  fs.writeFileSync(hook, `import { ChildProcess } from "node:child_process";
+const kill = ChildProcess.prototype.kill;
+ChildProcess.prototype.kill = function (signal = "SIGTERM") {
+  // Make the TypeScript 7 shutdown race deterministic at the process boundary.
+  if (this.spawnargs[1] === "--api" && signal === "SIGTERM")
+    process.stderr.write("context canceled\\n");
+  return kill.call(this, signal);
+};\n`);
+  const result = spawnSync(process.execPath, ["--import", hook, cli, "doctor", "--installation"], {
+    cwd, encoding: "utf8",
+  });
+  assert.ifError(result.error);
+  assert.equal(json(result).status, "pass");
+});
+
 test("installation doctor works before configuration and rejects mismatched skill versions", (t) => {
   const cwd = fixture(t);
   const version = json(run(cwd, ["--version"]));
@@ -62,16 +80,18 @@ test("installation doctor works before configuration and rejects mismatched skil
 
 test("doctor diagnoses absent tool dependencies without failing at module startup", (t) => {
   const cwd = fixture(t);
+  const scripts = path.join(cwd, "skill", "scripts");
+  fs.mkdirSync(scripts, { recursive: true });
   for (const name of ["bin", "lib", "schema", "package.json"])
-    fs.cpSync(path.join(tool, "skills/component-catalog/scripts", name), path.join(cwd, name), {
+    fs.cpSync(path.join(tool, "skills/component-catalog/scripts", name), path.join(scripts, name), {
       recursive: true,
     });
   const result = json(
-    run(cwd, ["doctor", "--installation"], path.join(cwd, "bin/component-catalog.mjs")),
+    run(cwd, ["doctor", "--installation"], path.join(scripts, "bin/component-catalog.mjs")),
     1,
   );
   assert.equal(result.checks.find((item) => item.id === "typescript").status, "fail");
-  assert.equal(fs.existsSync(path.join(cwd, "node_modules")), false);
+  assert.equal(fs.existsSync(path.join(scripts, "node_modules")), false);
 });
 
 test("doctor distinguishes instruction revisions even when CLI versions match", (t) => {

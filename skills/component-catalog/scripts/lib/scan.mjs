@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { API } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
+import { createCompiler } from "./compiler.mjs";
 import {
   compare,
   declarationShape,
@@ -117,7 +117,7 @@ export function scan(
   collectFiles(root);
   const files = discoveredFiles.length;
   if (discoveredFiles.length) {
-    const api = new API({ cwd: root });
+    const api = createCompiler({ cwd: root });
     try {
       const snapshot = api.updateSnapshot({ openFiles: discoveredFiles });
       for (const file of discoveredFiles) {
