@@ -239,7 +239,7 @@ For installation detail, configuration contract, boundaries and troubleshooting,
 ## Development
 
 ```bash
-npm test        # 117 tests
+npm test        # 120 tests
 npm run check   # syntax + tests
 npm run build   # packaging manifest
 ```

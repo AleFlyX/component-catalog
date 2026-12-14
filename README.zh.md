@@ -239,7 +239,7 @@ skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不�
 ## 开发
 
 ```bash
-npm test        # 117 个测试
+npm test        # 120 个测试
 npm run check   # 语法 + 测试
 npm run build   # 打包清单
 ```

@@ -4,6 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import { inside } from "./config.mjs";
 import { isJavaScript, isSourceFile } from "./files.mjs";
+import { isCatalogMarked } from "./source.mjs";
 
 export function filesBelow(directory, config, predicate = () => true, onSymlink = () => {}) {
   const result = [];
@@ -115,7 +116,14 @@ function createScopedTypeHost(workspace, options, config, files) {
   return host;
 }
 
-export function createProject(config) {
+function hasCatalogEntry(file) {
+  const text = ts.sys.readFile(file);
+  if (text === undefined) throw new Error(`Cannot read component source: ${file}`);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  return source.statements.some(isCatalogMarked);
+}
+
+export function createProject(config, { forDoctor = false } = {}) {
   const workspace = config.projectRoot;
   const diagnosticHost = {
     getCanonicalFileName: (file) => file,
@@ -148,23 +156,34 @@ export function createProject(config) {
       `Solution-style compiler config ${path.relative(workspace, config.tsconfig)} contains references but no source files. Set the catalog's tsconfig to the owning application config (referenced: ${parsed.projectReferences.map((ref) => path.relative(workspace, ref.path)).join(", ")}); references do not inherit compiler options or aliases.`,
     );
   const discovered = filesBelow(config.sourceRoot, config, isSourceFile);
+  const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
   const allowJs = parsed.options.allowJs ?? parsed.options.checkJs ?? false;
-  const disabled = !allowJs && discovered.find((file) =>
-    isJavaScript(file) && config.componentRoots.some((root) => inside(root.path, file)));
+  const disabled = !allowJs && discovered.find((file) => isJavaScript(file) && rootFor(file));
   if (disabled)
     throw new Error(
       `${path.relative(workspace, disabled)}: JavaScript component sources require allowJs. Point tsconfig at the project's jsconfig.json or a catalog-specific config with allowJs: true; preserve the application's compiler policy.`,
     );
-  const files = discovered.filter((file) => allowJs || !isJavaScript(file));
+  // Discovery also covers examples and usage sites. For doctor, only explicit
+  // catalog entries may extend the application's compiler roots.
+  const candidates = discovered.filter((file) => allowJs || !isJavaScript(file));
+  const rootNames = new Set(parsed.fileNames);
+  const files = forDoctor
+    ? candidates.filter((file) => rootNames.has(file) || (rootFor(file) && hasCatalogEntry(file)))
+    : candidates;
   // This tool never emits compiler output, including when the consumer config normally does.
   parsed.options = { ...parsed.options, noEmit: true };
   const host = config.typeScope === "componentRoots" ? createScopedTypeHost(workspace, parsed.options, config, files) : undefined;
-  const program = ts.createProgram([...new Set([...parsed.fileNames, ...files])], parsed.options, host);
+  for (const file of files) rootNames.add(file);
+  const program = ts.createProgram([...rootNames], parsed.options, host);
   const checker = program.getTypeChecker();
-  const sources = files.map((file) => program.getSourceFile(file));
-  if (sources.some((source) => !source))
-    throw new Error("TypeScript could not load every configured source file");
-  const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
+  // An excluded file can still enter the program through a transitive import.
+  const sources = [];
+  for (const file of candidates) {
+    const source = program.getSourceFile(file);
+    if (source) sources.push(source);
+    else if (rootNames.has(file))
+      throw new Error("TypeScript could not load every configured source file");
+  }
   const relative = (file) => path.relative(workspace, file).split(path.sep).join("/");
   return { program, checker, sources, parsed, configInputs, diagnosticHost, rootFor, relative, host };
 }
