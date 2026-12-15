@@ -22,8 +22,10 @@ function readSkillRevision() {
 const skillDirectory = fileURLToPath(new URL("../../", import.meta.url));
 
 /**
- * Content digest of every bundled instruction file: SKILL.md plus each Markdown
- * file under references/, keyed by its skill-relative path.
+ * Content digest of the bundled instruction files, keyed by skill-relative path.
+ * The walk covers every Markdown file under the skill directory except
+ * node_modules and the skill-root README.md, so SKILL.md and references/*.md
+ * dominate it but any stray instruction file also changes the digest.
  *
  * A revision number is a name, not an identity. Two checkouts can ship the same
  * revision with different prose — a local fork that splits a section into a new
@@ -112,7 +114,7 @@ export async function doctor({
       ? `Bundled instructions differ from the pinned content (${versionInfo.skillContent}). A matching revision number does not prove matching instructions; replace the complete skill from the intended source.`
       : "Content digest of the bundled SKILL.md and references; pass --expect-skill-content to pin it.",
   );
-  let ts;
+  let runtimeReady = false;
   add(
     "skill-revision",
     versionInfo.skillRevision !== null &&
@@ -122,18 +124,23 @@ export async function doctor({
     "Checks the SKILL.md bundled with this executable, not other installed copies. Missing/older instructions require replacing the complete skill from the intended pinned source; do not change revision numbers to bypass this check.",
   );
   try {
-    ts = (await import("typescript")).default;
+    const ts = (await import("typescript")).default;
     runtime.typescript = ts.version;
+    const { createCompiler } = await import("./compiler.mjs");
+    await import("typescript/unstable/ast");
+    createCompiler({ cwd: process.cwd() }).close();
+    await import("oxc-resolver");
+    runtimeReady = ts.version === manifest.dependencies.typescript;
     add(
       "typescript",
-      ts.version === manifest.dependencies.typescript ? "pass" : "fail",
-      "The CLI dependency must match its package manifest. Run npm ci --ignore-scripts in the installed skill's scripts directory (or npm ci in the tool checkout).",
+      runtimeReady ? "pass" : "fail",
+      "The TypeScript version must match the CLI manifest, and native compiler and resolver packages must load. Run npm ci --ignore-scripts in the installed skill's scripts directory (or npm ci in the tool checkout).",
     );
   } catch {
     add(
       "typescript",
       "fail",
-      "Cannot load the CLI TypeScript dependency. Run npm ci --ignore-scripts in the installed skill's scripts directory, or restore the tool checkout/pinned local package.",
+      "Cannot load the CLI compiler or resolver dependencies for this platform. Run npm ci --ignore-scripts in the installed skill's scripts directory, or restore the tool checkout/pinned local package.",
     );
   }
 
@@ -168,27 +175,34 @@ export async function doctor({
       } catch (error) {
         add("paths", "fail", error.message);
       }
-      if (pathsReady && ts) {
+      if (pathsReady && runtimeReady) {
         try {
-          const { createProject } = await import("./project.mjs");
+          const { withCompilerCleanup } = await import("./compiler.mjs");
+          const { createProject, projectGlobalDiagnostics } = await import("./project.mjs");
           const { unresolvedImports } = await import("./dependencies.mjs");
-          const { program, checker, sources } = createProject(config, { forDoctor: true });
-          const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
-          const diagnostics = [
-            ...program.getOptionsDiagnostics(),
-            ...program.getGlobalDiagnostics(),
-            ...program.getSemanticDiagnostics().filter((item) => dependencies.has(item.code)),
-          ];
-          const unresolved = unresolvedImports(sources, checker, program.getCompilerOptions());
-          const missing = unresolved[0];
+          const project = createProject(config, { forDoctor: true });
+          withCompilerCleanup(() => project.close(), () => {
+            const { program, checker, sources, resolveImport } = project;
+            const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
+            const diagnostics = [
+              ...program.getProgramDiagnostics(),
+              ...projectGlobalDiagnostics(program, config),
+              ...program.getSemanticDiagnostics().filter((item) => dependencies.has(item.code)),
+            ];
+            const missing = unresolvedImports(sources, checker, resolveImport)[0];
+            if (missing)
+              throw new Error(
+                `Cannot resolve static import ${missing.module} at ${missing.sourcePath}:${missing.line}. Restore dependencies or correct the compiler config; doctor makes no changes.`,
+              );
+            if (diagnostics.length)
+              throw new Error(
+                `${diagnostics.length} dependency/config diagnostic(s). First: ${diagnostics[0].text}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`,
+              );
+          });
           add(
             "project-dependencies",
-            diagnostics.length || unresolved.length ? "fail" : "pass",
-            missing
-              ? `Cannot resolve static import ${missing.module} at ${missing.sourcePath}:${missing.line}. Restore dependencies or correct the compiler config; doctor makes no changes.`
-              : diagnostics.length
-              ? `${diagnostics.length} dependency/config diagnostic(s). First: ${ts.flattenDiagnosticMessageText(diagnostics[0].messageText, " ")}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`
-              : "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
+            "pass",
+            "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
           );
         } catch (error) {
           add("project-dependencies", "fail", error.message);

@@ -240,7 +240,13 @@ test("CommonJS exports report unsupported coverage rather than an empty public s
   const f = fixture(t);
   f.compiler.compilerOptions.checkJs = false;
   f.write("jsconfig.json", f.compiler);
-  for (const expression of ["module.exports = Button", "exports.Button = Button", "module.exports = { Button }"]) {
+  for (const expression of [
+    "module.exports = Button",
+    "exports.Button = Button",
+    "module.exports = { Button }",
+    'module["exports"]["Button"] = Button',
+    'Object.defineProperty(exports, "Button", { value: Button })',
+  ]) {
     f.write("src/ui/Legacy.js", "function Button() {}\n" + expression + ";\n");
     const report = auditProject(f.loaded());
     assert.ok(report.issues.some((i) => i.code === "UNSUPPORTED_COMMONJS"));

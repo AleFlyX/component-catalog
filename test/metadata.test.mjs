@@ -80,6 +80,27 @@ test("every versioned surface agrees, including llms.txt and the reference docs"
     assert.equal(pinned, pkg.version, `README.md pins ${pinned}`);
 });
 
+test("README test counts match the suite they describe", () => {
+  // The Development block states a count that nothing regenerates. Derive the
+  // real number from the test files instead of trusting hand edits, so adding a
+  // test fails here rather than leaving both READMEs wrong.
+  //
+  // The matcher tolerates the registration forms node itself counts:
+  // `test(`, `test (` and `test.skip|only|todo (` at any indentation. A plain
+  // /^test\(/ regex silently undercounted the last three, which would have made
+  // the assertion reject an honest README edit.
+  const files = fs.readdirSync(path.join(root, "test")).filter((name) => name.endsWith(".test.mjs"));
+  const REGISTRATION = /^[ \t]*(?:await\s+)?test(?:\.(?:skip|only|todo))?\s*\(/gm;
+  let declared = 0;
+  for (const file of files) declared += (read(`test/${file}`).match(REGISTRATION) ?? []).length;
+
+  for (const [file, pattern] of [
+    ["README.md", new RegExp(`npm test\\s+# ${declared} tests`)],
+    ["README.zh.md", new RegExp(`npm test\\s+# ${declared} 个测试`)],
+  ])
+    assert.match(read(file), pattern, `${file} must state ${declared} tests`);
+});
+
 test("license stays consistent across LICENSE, package and README", () => {
   const pkg = json("package.json");
   const license = read("LICENSE");

@@ -1,7 +1,10 @@
 import path from "node:path";
-import ts from "typescript";
+import { SymbolFlags } from "typescript/unstable/sync";
+import * as ts from "typescript/unstable/ast";
 
 export const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+const canonicalCaches = new WeakMap();
 
 function fail(node, workspace, message) {
   const source = node.getSourceFile();
@@ -10,9 +13,43 @@ function fail(node, workspace, message) {
 }
 
 export function canonicalSymbol(checker, symbol) {
-  if (!symbol) return undefined;
-  const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-  return checker.getExportSymbolOfSymbol(target);
+  if (!symbol || checker.isUnknownSymbol(symbol)) return undefined;
+  let cache = canonicalCaches.get(checker);
+  if (!cache) {
+    cache = new Map();
+    canonicalCaches.set(checker, cache);
+  }
+  if (cache.has(symbol.id)) return cache.get(symbol.id);
+  const target = symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const resolved =
+    !target || checker.isUnknownSymbol(target) ? undefined : target.getExportSymbol();
+  cache.set(symbol.id, resolved);
+  return resolved;
+}
+
+export function resolvedDeclarations(symbol) {
+  return (symbol?.declarations ?? []).map((handle) => handle.resolve()).filter(Boolean);
+}
+
+export function isTypeOnlyDeclaration(node) {
+  if (ts.isImportSpecifier(node)) return Boolean(node.isTypeOnly || node.parent?.parent?.isTypeOnly);
+  if (ts.isImportClause(node)) return Boolean(node.isTypeOnly);
+  if (ts.isNamespaceImport(node)) return Boolean(node.parent?.isTypeOnly);
+  if (ts.isImportEqualsDeclaration(node)) return Boolean(node.isTypeOnly);
+  if (ts.isExportSpecifier(node)) return Boolean(node.isTypeOnly || node.parent?.parent?.isTypeOnly);
+  if (ts.isNamespaceExport?.(node)) return Boolean(node.parent?.isTypeOnly);
+  if (ts.isExportDeclaration(node)) return Boolean(node.isTypeOnly);
+  return false;
+}
+
+export function isTypeOnlyAlias(checker, symbol, seen = new Set()) {
+  if (!symbol || !(symbol.flags & SymbolFlags.Alias) || seen.has(symbol.id)) return false;
+  seen.add(symbol.id);
+  const decls = resolvedDeclarations(symbol);
+  if (!decls.length) return false;
+  if (decls.every(isTypeOnlyDeclaration)) return true;
+  const next = checker.getImmediateAliasedSymbol(symbol);
+  return next ? isTypeOnlyAlias(checker, next, seen) : false;
 }
 
 export function isCatalogMarked(node) {
@@ -61,25 +98,36 @@ export function localExportNames(source) {
 }
 
 export function localDeclaration(source, name) {
-  return source.statements.find((statement) =>
-    ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
-      statement.name?.text === name) ||
-    (ts.isVariableStatement(statement) && statement.declarationList.declarations.some(
-      (declaration) => declaration.name?.text === name,
-    )));
+  return source.statements.find(
+    (statement) =>
+      ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
+        statement.name?.text === name) ||
+      (ts.isVariableStatement(statement) &&
+        statement.declarationList.declarations.some(
+          (declaration) => declaration.name?.text === name,
+        )),
+  );
 }
 
 export function defaultReference(expression) {
-  while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
-    ts.isTypeAssertionExpression(expression) || ts.isSatisfiesExpression(expression)) expression = expression.expression;
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isTypeAssertion(expression) ||
+    ts.isSatisfiesExpression(expression)
+  )
+    expression = expression.expression;
   return ts.isIdentifier(expression) ? expression : undefined;
 }
 
 function localDefaultExport(source, name) {
   if (!name) return undefined;
-  return source.statements.find((statement) =>
-    ts.isExportAssignment(statement) && !statement.isExportEquals &&
-    defaultReference(statement.expression)?.text === name);
+  return source.statements.find(
+    (statement) =>
+      ts.isExportAssignment(statement) &&
+      !statement.isExportEquals &&
+      defaultReference(statement.expression)?.text === name,
+  );
 }
 
 // Only direct React imports, never same-named local helpers or arbitrary HOCs.
@@ -122,21 +170,28 @@ function componentRender(value, source, seen = new Set()) {
   while (ts.isParenthesizedExpression(value)) value = value.expression;
   if (seen.has(value)) return undefined;
   seen = new Set(seen).add(value);
-  // Preserve the declared public API of cast memo/ref results; do not interpret
-  // arbitrary cast values as component implementations.
-  if (ts.isAsExpression(value) || ts.isTypeAssertionExpression(value) || ts.isSatisfiesExpression(value)) {
+  if (
+    ts.isAsExpression(value) ||
+    ts.isTypeAssertion(value) ||
+    ts.isSatisfiesExpression(value)
+  ) {
     const render = componentRender(value.expression, source, seen);
     return render?.wrapper ? render : undefined;
   }
-  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return { callable: value, declaration: value };
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+    return { callable: value, declaration: value };
   if (ts.isIdentifier(value)) {
-    const node = source.statements.find((item) => ts.isFunctionDeclaration(item) && item.name?.text === value.text && item.body)
-      ?? localDeclaration(source, value.text);
+    const node =
+      source.statements.find(
+        (item) => ts.isFunctionDeclaration(item) && item.name?.text === value.text && item.body,
+      ) ?? localDeclaration(source, value.text);
     if (!node) return undefined;
     if (ts.isFunctionDeclaration(node) && node.body)
       return { callable: node, declaration: node };
     if (ts.isVariableStatement(node) && node.declarationList.flags & ts.NodeFlags.Const) {
-      const declaration = node.declarationList.declarations.find((item) => item.name?.text === value.text);
+      const declaration = node.declarationList.declarations.find(
+        (item) => item.name?.text === value.text,
+      );
       const render = componentRender(declaration?.initializer, source, seen);
       return render ? { ...render, declaration } : undefined;
     }
@@ -145,7 +200,8 @@ function componentRender(value, source, seen = new Set()) {
   if (
     ts.isCallExpression(value) &&
     isReactHelper(value.expression, source, "forwardRef") &&
-    value.arguments.length === 1 && !ts.isSpreadElement(value.arguments[0])
+    value.arguments.length === 1 &&
+    !ts.isSpreadElement(value.arguments[0])
   ) {
     const render = componentRender(value.arguments[0], source, seen);
     if (render && !render.wrapper) return { ...render, wrapper: "forwardRef" };
@@ -157,7 +213,11 @@ function componentRender(value, source, seen = new Set()) {
     !value.arguments.some(ts.isSpreadElement)
   ) {
     const render = componentRender(value.arguments[0], source, seen);
-    if (render) return { ...render, wrapper: render.wrapper?.includes("forwardRef") ? "memo(forwardRef)" : "memo" };
+    if (render)
+      return {
+        ...render,
+        wrapper: render.wrapper?.includes("forwardRef") ? "memo(forwardRef)" : "memo",
+      };
   }
   return undefined;
 }
@@ -180,8 +240,6 @@ export function declarationShape(node) {
     [declaration] = node.declarationList.declarations;
     let value = declaration.initializer;
     while (value && ts.isParenthesizedExpression(value)) value = value.expression;
-    // A bare alias remains a distinct unsupported export; resolve references only
-    // inside known React wrappers, whose public callable type is checked later.
     const render = value && !ts.isIdentifier(value) ? componentRender(value, source) : undefined;
     if (render) ({ callable, wrapper } = render);
     else if (value && ts.isObjectLiteralExpression(value)) {
@@ -208,15 +266,16 @@ export function declarationShape(node) {
     throw new Error(
       "Unsupported @componentCatalog declaration: supports direct functions, React forwardRef/memo with inline or same-file render functions, named wrapped defaults, or reference namespaces. Report this limitation; preserve runtime behavior.",
     );
-  const flags = ts.getCombinedModifierFlags(node);
-  const named = !!(flags & ts.ModifierFlags.Export) || localExportNames(source).has(declaration.name?.text);
+  const flags = node.modifierFlags ?? 0;
+  const named =
+    !!(flags & ts.ModifierFlags.Export) || localExportNames(source).has(declaration.name?.text);
   const defaultAssignment = !named && localDefaultExport(source, declaration.name?.text);
   if (!publicExpression && defaultAssignment) {
     publicExpression = defaultAssignment.expression;
     if (publicExpression !== defaultReference(publicExpression)) wrapper ??= "default export";
   }
-  const defaultExport = !!publicExpression || !!(flags & ts.ModifierFlags.Default) ||
-    !!defaultAssignment;
+  const defaultExport =
+    !!publicExpression || !!(flags & ts.ModifierFlags.Default) || !!defaultAssignment;
   if (!named && !defaultExport)
     throw new Error("@componentCatalog declaration must be exported");
   if (
@@ -253,6 +312,7 @@ export function discoverEntries(sources, checker, workspace, roots) {
           fail(node, workspace, error.message);
         }
         const { declaration, callable, members, wrapper, publicExpression, exportKind } = shape;
+        const moduleSymbol = publicExpression ? checker.getSymbolAtLocation(source) : undefined;
         entries.push({
           node,
           declaration,
@@ -262,12 +322,16 @@ export function discoverEntries(sources, checker, workspace, roots) {
           publicExpression,
           source,
           symbol: publicExpression
-            ? canonicalSymbol(checker, checker.getExportsOfModule(checker.getSymbolAtLocation(source)).find((item) => item.name === "default"))
+            ? canonicalSymbol(
+                checker,
+                moduleSymbol &&
+                  checker.getExportsOfModule(moduleSymbol).find((item) => item.name === "default"),
+              )
             : canonicalSymbol(checker, checker.getSymbolAtLocation(declaration.name)),
           exportKind,
         });
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     }
     visit(source);
   }
@@ -291,25 +355,25 @@ function importDeclaration(node) {
   return node;
 }
 
+function isReactLazySyntax(expression, source) {
+  return isReactHelper(expression, source, "lazy");
+}
+
 function isReactLazy(expression, checker) {
   if (ts.isIdentifier(expression)) {
-    return checker
-      .getSymbolAtLocation(expression)
-      ?.declarations?.some(
-        (declaration) =>
-          ts.isImportSpecifier(declaration) &&
-          (declaration.propertyName ?? declaration.name).text === "lazy" &&
-          importDeclaration(declaration)?.moduleSpecifier.text === "react",
-      );
+    return resolvedDeclarations(checker.getSymbolAtLocation(expression)).some(
+      (declaration) =>
+        ts.isImportSpecifier(declaration) &&
+        (declaration.propertyName ?? declaration.name).text === "lazy" &&
+        importDeclaration(declaration)?.moduleSpecifier?.text === "react",
+    );
   }
   if (ts.isPropertyAccessExpression(expression) && expression.name.text === "lazy") {
-    return checker
-      .getSymbolAtLocation(expression.expression)
-      ?.declarations?.some(
-        (declaration) =>
-          (ts.isNamespaceImport(declaration) || ts.isImportClause(declaration)) &&
-          importDeclaration(declaration)?.moduleSpecifier.text === "react",
-      );
+    return resolvedDeclarations(checker.getSymbolAtLocation(expression.expression)).some(
+      (declaration) =>
+        (ts.isNamespaceImport(declaration) || ts.isImportClause(declaration)) &&
+        importDeclaration(declaration)?.moduleSpecifier?.text === "react",
+    );
   }
   return false;
 }
@@ -359,6 +423,7 @@ function lazyTarget(initializer, checker) {
 export function referencedExports(source, checker) {
   const references = new Set();
   const lazyBindings = [];
+  const identifiers = [];
   function visit(node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
     if (
@@ -366,6 +431,7 @@ export function referencedExports(source, checker) {
       ts.isIdentifier(node.name) &&
       node.initializer &&
       ts.isCallExpression(node.initializer) &&
+      isReactLazySyntax(node.initializer.expression, source) &&
       isReactLazy(node.initializer.expression, checker)
     ) {
       const target = lazyTarget(node.initializer, checker);
@@ -384,20 +450,23 @@ export function referencedExports(source, checker) {
         (ts.isVariableDeclaration(parent) ||
           ts.isFunctionDeclaration(parent) ||
           ts.isFunctionExpression(parent) ||
-          ts.isParameter(parent) ||
+          ts.isParameterDeclaration(parent) ||
           ts.isBindingElement(parent) ||
           ts.isMethodDeclaration(parent) ||
           ts.isPropertyDeclaration(parent));
-      if (!declarationName) {
-        const symbol = canonicalSymbol(checker, checker.getSymbolAtLocation(node));
-        if (symbol) references.add(symbol);
-      }
+      if (!declarationName) identifiers.push(node);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
   visit(source);
+  if (identifiers.length) {
+    for (const sym of checker.getSymbolAtLocation(identifiers)) {
+      const canonical = canonicalSymbol(checker, sym);
+      if (canonical) references.add(canonical.id);
+    }
+  }
   for (const [binding, target] of lazyBindings) {
-    if (references.has(binding)) references.add(target);
+    if (binding && references.has(binding.id)) references.add(target.id);
   }
   return references;
 }
