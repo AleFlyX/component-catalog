@@ -36,13 +36,22 @@ test("a copied skill runs independently of the repository and leaves consumer de
     run(["doctor", "--installation"], 1).checks.find((c) => c.id === "typescript").status,
     "fail",
   );
-  // Supply the pinned dependency offline for repeatable tests. The actual npm ci
+  // Supply the pinned dependencies offline for repeatable tests. The actual npm ci
   // install path is also exercised during distribution validation, without making
   // every contributor's test suite depend on registry availability or npm cache.
-  const dependency = path.dirname(
-    createRequire(import.meta.url).resolve("typescript/package.json"),
-  );
-  fs.cpSync(dependency, path.join(scripts, "node_modules/typescript"), { recursive: true });
+  const modules = path.dirname(path.dirname(createRequire(import.meta.url).resolve("typescript/package.json")));
+  const copyDependency = (name) =>
+    fs.cpSync(path.join(modules, name), path.join(scripts, "node_modules", name), { recursive: true });
+  copyDependency("typescript");
+  copyDependency("oxc-resolver");
+  assert.equal(run(["doctor", "--installation"], 1).checks.find((c) => c.id === "typescript").status, "fail");
+  // npm has already selected the optional packages for this OS, CPU and libc.
+  for (const dependency of ["typescript", "oxc-resolver"]) {
+    const { optionalDependencies } = read(path.join(modules, dependency, "package.json"));
+    for (const name of Object.keys(optionalDependencies)) {
+      if (fs.existsSync(path.join(modules, name))) copyDependency(name);
+    }
+  }
   assert.equal(run(["doctor", "--installation"]).status, "pass");
   assert.ok(run(["scan", path.join(consumer, "src")]).counts.candidates > 0);
   assert.ok(run(["generate"]).components > 0);
@@ -65,5 +74,8 @@ test("repository and standalone skill manifests keep the same runtime contract",
   for (const field of ["name", "version", "engines", "dependencies"])
     assert.deepEqual(runtime[field], repository[field], field);
   assert.deepEqual(lock.packages[""].dependencies, runtime.dependencies);
+  for (const [name, version] of Object.entries(runtime.dependencies)) {
+    assert.equal(lock.packages[`node_modules/${name}`].version, version);
+  }
   assert.equal(lock.version, runtime.version);
 });

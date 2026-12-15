@@ -4,13 +4,13 @@ Use for authorized changes to components or their catalog inputs. No specific pr
 
 ## Decide once, maintain within scope
 
-Read the actual config, relevant ownership rules and package scripts. If the config is v1, keep search/get/generate usable. For lifecycle coverage, migrate to configVersion 2 and select public/review for each root from existing decisions. Ask only when ownership policy cannot be inferred. Do not silently label every existing root public. Migration changes configuration, not catalog schemaVersion; regenerate instead of hand-editing generated JSON.
+Read the actual config, relevant ownership rules and package scripts. Read the project documents that govern components, using the list and the five-rule cap in [read the project rules](setup.md#read-the-project-rules); reuse an earlier reading only when it is actually on record in this conversation or the recorded handoff, otherwise read them now. If none exist, say so rather than assuming this skill's defaults are project policy. Follow [rule conflicts](setup.md#rule-conflicts) when a project rule and this skill disagree; do not resolve such a conflict silently. If the config is v1, keep search/get/generate usable. For lifecycle coverage, migrate to configVersion 2 and select public/review for each root from existing decisions. Ask only when ownership policy cannot be inferred. Do not silently label every existing root public. Migration changes configuration, not catalog schemaVersion; regenerate instead of hand-editing generated JSON.
 
 For an unresolved ownership or scope decision, use [scope decisions](setup.md#scope-decisions). Existing policy or an earlier user choice needs no reconfirmation.
 
 | Situation | Agent action during authorized implementation |
 | --- | --- |
-| New supported public component in a public root | Add truthful metadata and a real example; no repeated enrollment question |
+| New supported public component in a public root | Add truthful metadata and a real example; no repeated enrollment question. Apply the project rules for status, summary and example placement established in [Decide once](#decide-once-maintain-within-scope) |
 | Candidate in a review root | Use architecture and imports to decide public vs private; ask one focused question only for unresolved ownership |
 | Private helper or non-component value export | Record an internal/non-component ignore reason on its declaration |
 | Unmarked component with unsupported declaration syntax | Record unsupported with the specific limitation; preserve runtime code and disclose missing catalog coverage |
@@ -82,9 +82,9 @@ The short project pointer should also document the active installation and its o
 
 If existing lint/test commands support an older Node version, chaining the catalog into them raises their requirement too; a README note does not preserve compatibility. Keep those commands intact and, where available, add a separate catalog step to an existing workflow using a compatible Node runtime. Otherwise report integration pending a runtime policy decision. Do not create new CI infrastructure solely to avoid that decision.
 
-Add a short pointer in the applicable project instructions file, preserving existing rules. Adapt the path/command, for example:
+Add a short pointer to the project's existing instructions. Adapt this example to the project's skill path, working directory, package manager and scripts. Preserve stricter lookup rules.
 
-> For reusable component selection and component changes, use `.agents/skills/component-catalog/SKILL.md`. Query with `npm --silent run component -- search <task>`, then get the exact ID. Maintain enrollment and metadata under each configured root's public/review policy; run `npm run component:generate` and `npm run component:check` after affected changes. Known-file fixes can skip discovery but must keep the catalog current.
+> Follow `.agents/skills/component-catalog/SKILL.md`. Before choosing a component or adding a use, run `npm --silent run component -- search "<task-or-export>"`. Search for alternatives before adding or moving a component. For a match, run `npm --silent run component -- get <exact-returned-id>` and check purpose, reuse scope and constraints before deciding. If nothing fits, try another term and inspect source. A known-file fix may skip discovery only if project rules allow it and no new reuse decision is involved. Follow each root's enrollment policy. Keep metadata and usage counts current, even for caller-only changes. Run `npm run component:generate` and `npm run component:check` after affected changes. Then repeat `search` for any new or moved entry and run `get` with its current ID.
 
 This pointer helps the Agent find the skill; deterministic check catches omissions when it does not. Merely copying a skill cannot guarantee every Agent invokes it.
 

@@ -27,7 +27,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
-      - run: npm test
+      # `check` syntax-checks the real CLI entry, then runs the full suite.
+      - run: npm run check
       - run: npm run build
 
   package:
@@ -50,5 +51,10 @@ jobs:
           cd "$RUNNER_TEMP/consumer"
           npm init -y >/dev/null
           npm install "$TARBALL" --ignore-scripts --no-audit --no-fund
-          ./node_modules/.bin/component-catalog --version
-          ./node_modules/.bin/component-catalog doctor --installation --expect-version "$EXPECTED" --expect-skill-revision "$REVISION"
+          VERSION_JSON=$(./node_modules/.bin/component-catalog --version)
+          echo "$VERSION_JSON"
+          DIGEST=$(node -e 'console.log(JSON.parse(process.argv[1]).skillContent)' "$VERSION_JSON")
+          # The installed copy must reproduce its own digest, and the tarball must
+          # stay free of repository-only material.
+          ! tar tzf "$TARBALL" | grep -qE '^package/(test|docs|\.trial)/'
+          ./node_modules/.bin/component-catalog doctor --installation --expect-version "$EXPECTED" --expect-skill-revision "$REVISION" --expect-skill-content "$DIGEST"

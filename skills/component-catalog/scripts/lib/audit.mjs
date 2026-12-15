@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { closeCompiler } from "./compiler.mjs";
 import { createProject } from "./project.mjs";
 import { inventory } from "./inventory.mjs";
 import { generateCatalog } from "./generate.mjs";
@@ -40,14 +41,22 @@ export function auditProject(config, { stored = true, freshness = false } = {}) 
     );
   validateGenerationPaths(config);
   const project = createProject(config);
-  const result = inventory(config, project);
-  const { issues, counts } = result;
+  let result;
   let catalog;
+  let failure;
   try {
-    catalog = generateCatalog(config, { project, issues });
+    result = inventory(config, project);
+    catalog = generateCatalog(config, { project, issues: result.issues });
   } catch (error) {
-    issues.push({ code: "GENERATION_INVALID", message: error.message });
+    failure = error;
+    if (!result) throw error;
+    result.issues.push({ code: "GENERATION_INVALID", message: error.message });
+  } finally {
+    // Metadata validation records findings instead of throwing. Preserve the
+    // first one if closing the project prevents returning the audit report.
+    closeCompiler(() => project.close(), failure ?? result?.issues[0]);
   }
+  const { issues, counts } = result;
   const expected = catalog ? JSON.stringify(catalog, null, 2) + "\n" : undefined;
   if (stored) {
     if (fs.existsSync(config.catalog)) {

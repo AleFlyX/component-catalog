@@ -12,12 +12,12 @@
 
 | | |
 | --- | --- |
-| CLI | `0.5.0` |
-| Skill revision | `14` |
+| CLI | `0.6.1` |
+| Skill revision | `18` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
-| 唯一运行依赖 | TypeScript `5.9.3` |
+| 运行依赖 | TypeScript `7.0.2`、oxc-resolver `11.24.2` |
 | License | [MIT](LICENSE) |
 
 <details>
@@ -57,14 +57,21 @@ npm install @codecantbuild/component-catalog
 npx @codecantbuild/component-catalog --version
 ```
 
-也可以安装 GitHub Release 分发的 tarball，内容与 npm 包一致，不依赖 registry：
+也可以安装指定版本的 GitHub Release tarball。npm 仍需从 registry 或本地缓存安装运行依赖。
 
 ```bash
-npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.5.0/codecantbuild-component-catalog-0.5.0.tgz
+npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.6.1/codecantbuild-component-catalog-0.6.1.tgz
 ./node_modules/.bin/component-catalog --version
 ```
 
-CI 在 `v*` tag 上运行测试、校验 tag 与包版本一致、打包并创建 Release；npm 包从主分支手动发布。
+推送 `v*` tag 后，CI 运行测试、校验 tag 与包版本一致并创建带 tarball 的 GitHub Release；随后另一个 job 用同一个 tag 通过 OIDC 可信发布（带 provenance）发到 npm。发布不是手动步骤，但是独立的 job：它失败时 Release 已经存在，重跑该 job 即可（见 [CONTRIBUTING.md](CONTRIBUTING.md#releasing)）。
+
+### 从 0.5.x 升级到 0.6.x
+
+0.6.0 已包含为 0.5.1 准备的 CLI 和 Skill 改动。0.5.1 从未发布。
+
+- 升级后运行一次 `generate`，重新生成所有已有目录。TypeScript 版本参与计算 `sourceDigest`，重新生成前运行 `check` 会报 `CATALOG_STALE`。
+- TypeScript 7 会拒绝 `baseUrl` 和非相对的 `paths` 目标。若 `doctor`、`audit`、`generate` 或 `check` 报 `TS5102` 或 `TS5090`，按迁移步骤处理编译器配置。[配置指南](skills/component-catalog/references/setup.md#typescript-7-compiler-config-migration)
 
 ## 5 分钟上手
 
@@ -72,7 +79,7 @@ CI 在 `v*` tag 上运行测试、校验 tag 与包版本一致、打包并创�
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+node bin/component-catalog.mjs doctor --installation --expect-version 0.6.1 --expect-skill-revision 18
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -82,14 +89,18 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "items": [
     {
       "id": "demo.ui.Button",
       "exportName": "Button",
+      "kind": "component",
       "importPath": "@demo/ui/Button",
       "layer": "shared",
       "matched": "task",
       "requiredProps": ["label"],
+      "summary": "A minimal button API for the catalog example; no browser runtime required.",
       "tasks": ["button"],
       "status": "stable",
       "reuse": { "scope": "project" }
@@ -111,21 +122,39 @@ node bin/component-catalog.mjs --config examples/basic/component-catalog.config.
 
 ```json
 {
+  "schemaVersion": 7,
+  "sourceDigest": "sha256:e1cfa120…",
   "component": {
     "id": "demo.ui.Button",
+    "exportName": "Button",
+    "exportKind": "named",
+    "kind": "component",
     "importPath": "@demo/ui/Button",
+    "sourcePath": "src/components/Button.ts",
+    "layer": "shared",
+    "status": "stable",
+    "documentationStatus": "complete",
+    "summary": "A minimal button API for the catalog example; no browser runtime required.",
+    "tasks": ["button"],
+    "reuse": { "scope": "project" },
     "constraints": ["Supply a short, actionable label."],
     "prop": {
       "name": "disabled",
       "displayType": "boolean | undefined",
       "required": false,
       "defaultValue": "false",
-      "schemaStatus": "complete"
-    }
+      "schemaStatus": "complete",
+      "valueSchema": { "type": "boolean", "enum": [false, true] }
+    },
+    "propsContext": { "displayType": "ButtonProps", "typeParameters": [], "inheritedTypes": [] }
   },
-  "selection": { "kind": "prop", "name": "disabled", "partial": true }
+  "selection": { "kind": "prop", "name": "disabled", "partial": true },
+  "truncated": false,
+  "omitted": { "fields": [], "examples": 0 }
 }
 ```
+
+`selection.partial` 为 `true`，因为 `--prop` 只返回一个 Prop、丢弃 `props` 里的其余项；组件的其他字段仍然存在。需要整份 Prop 列表时，不要用 `--prop`，改用 `--include props,constraints`。
 
 ## 查询组件
 
@@ -140,8 +169,8 @@ component-catalog get ui.forms.BusinessForm --from src/features/orders/Page.tsx
 
 让查询既便宜又诚实的规则：
 
-- 先跑一次 `search`。`--details` 已给出 `importPath`、`requiredProps` 和首条约束时，不要再 `get` 确认。
-- 只有需要 constraints、示例或完整 Prop 上下文时才 `get`。多个 ID 放在一次 `get`，但不要和 `--prop`/`--from` 组合。
+- 先用 `search`。如果只问简单的 API 用法，结果能回答就可以停。加 `--details` 可查看首条约束和使用次数。
+- 选用组件或新增调用前，用搜索返回的准确 ID 执行 `get`，核对用途、复用范围和约束。可一次查询多个 ID，使用 `--prop` 或 `--from` 时只传一个。
 - 混合意图用 `--per-layer 3`；单层目录会把该默认值扩到 5。多层级且同层候选很多时才显式用 `--per-layer 5`。
 - `--layer auto` 只适合单意图。混合查询必须返回 `components` 数组覆盖每个角色，缺失角色要显式标记。
 - 没有专用组件但同域通用组件可承担角色时，返回通用组件并说明 caveat；只有连通用角色都不存在时才标 `missing`。
@@ -175,7 +204,7 @@ export function BusinessForm(props: { disabled?: boolean }) { /* ... */ }
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.5.0 --expect-skill-revision 14
+  doctor --installation --expect-version 0.6.1 --expect-skill-revision 18
 ```
 
 skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不等于允许自动初始化。范围不明确时，Agent 先给出候选目录、数量和推荐理由，再询问。
@@ -239,8 +268,8 @@ skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不�
 ## 开发
 
 ```bash
-npm test        # 117 个测试
-npm run check   # 语法 + 测试
+npm test        # 135 个测试
+npm run check   # 语法检查（真实 CLI）+ 测试
 npm run build   # 打包清单
 ```
 

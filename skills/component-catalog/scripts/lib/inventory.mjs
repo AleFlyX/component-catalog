@@ -1,6 +1,15 @@
-import ts from "typescript";
-import { canonicalSymbol, catalogDecision, declarationShape, defaultReference } from "./source.mjs";
+import { SymbolFlags } from "typescript/unstable/sync";
+import * as ts from "typescript/unstable/ast";
+import {
+  canonicalSymbol,
+  catalogDecision,
+  declarationShape,
+  defaultReference,
+  isTypeOnlyAlias,
+  resolvedDeclarations,
+} from "./source.mjs";
 import { filesBelow } from "./project.mjs";
+import { isJavaScript } from "./files.mjs";
 
 function owner(node) {
   if (ts.isVariableDeclaration(node) && ts.isVariableDeclarationList(node.parent))
@@ -8,8 +17,36 @@ function owner(node) {
   return node;
 }
 function typeOnly(node) {
-  if (ts.isExportSpecifier(node)) return node.isTypeOnly || node.parent.parent.isTypeOnly;
-  return ts.isExportDeclaration(node) && node.isTypeOnly;
+  if (ts.isExportSpecifier(node)) return Boolean(node.isTypeOnly || node.parent.parent.isTypeOnly);
+  return ts.isExportDeclaration(node) && Boolean(node.isTypeOnly);
+}
+
+function commonJsExport(source) {
+  if (!isJavaScript(source.fileName) || (source.externalModuleIndicator && source.externalModuleIndicator !== true))
+    return undefined;
+  const isModuleExports = (node) =>
+    ((ts.isPropertyAccessExpression(node) && node.name.text === "exports") ||
+      (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression) &&
+        node.argumentExpression.text === "exports")) &&
+    ts.isIdentifier(node.expression) && node.expression.text === "module";
+  const isExports = (node) =>
+    (ts.isIdentifier(node) && node.text === "exports") || isModuleExports(node);
+  return source.statements.find((statement) => {
+    if (!ts.isExpressionStatement(statement)) return false;
+    const expression = statement.expression;
+    if (ts.isCallExpression(expression)) {
+      const { expression: callee, arguments: args } = expression;
+      return args.length === 3 && ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "defineProperty" && ts.isIdentifier(callee.expression) &&
+        callee.expression.text === "Object" && isExports(args[0]);
+    }
+    if (!ts.isBinaryExpression(expression) || !ts.isAssignmentOperator(expression.operatorToken.kind))
+      return false;
+    const target = expression.left;
+    return isModuleExports(target) ||
+      ((ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+        isExports(target.expression));
+  });
 }
 
 // Full, unpaginated inventory for policy enforcement. Scan stays a config-free heuristic.
@@ -41,8 +78,10 @@ export function inventory(config, project) {
     const exported = checker.getExportsOfModule(module).find((item) => item.name === name);
     if (!exported) return false;
     if (
-      !checker.getTypeOnlyAliasDeclaration(exported) &&
-      exported.declarations?.some((node) => node.getSourceFile() === source && !typeOnly(node))
+      !isTypeOnlyAlias(checker, exported) &&
+      resolvedDeclarations(exported).some(
+        (node) => node.getSourceFile().fileName === source.fileName && !typeOnly(node),
+      )
     )
       return true;
     if (name === "default") return false;
@@ -55,7 +94,7 @@ export function inventory(config, project) {
       )
         return false;
       const target = checker.getSymbolAtLocation(statement.moduleSpecifier);
-      return target?.declarations?.some(
+      return resolvedDeclarations(target).some(
         (node) => ts.isSourceFile(node) && hasValuePath(node, name, seen),
       );
     });
@@ -129,20 +168,21 @@ export function inventory(config, project) {
 
   for (const source of selected) {
     const root = rootFor(source.fileName);
-    if (source.commonJsModuleIndicator) {
+    const commonJs = commonJsExport(source);
+    if (commonJs) {
       issue(
         "UNSUPPORTED_COMMONJS",
-        source.commonJsModuleIndicator,
+        commonJs,
         "CommonJS exports are not extracted; inspect module.exports/exports and preserve this coverage limitation instead of treating the scope as empty.",
       );
     }
-    for (const diagnostic of program.getSyntacticDiagnostics(source)) {
-      const line = source.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1;
+    for (const diagnostic of program.getSyntacticDiagnostics(source.fileName)) {
+      const line = source.getLineAndCharacterOfPosition(diagnostic.pos ?? 0).line + 1;
       issues.push({
         code: "SOURCE_SYNTAX",
         sourcePath: relative(source.fileName),
         line,
-        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, " "),
+        message: diagnostic.text,
       });
     }
     // Explicit decisions on non-exported/lowercase/unsupported declarations must also be validated.
@@ -154,7 +194,7 @@ export function inventory(config, project) {
           : node;
         add(node, declaration, declaration.name?.getText() ?? "default", root);
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     }
     visit(source);
     for (const statement of source.statements) {
@@ -170,49 +210,77 @@ export function inventory(config, project) {
     }
     // Ambiguous star exports must not silently select whichever symbol the checker returned first.
     for (const diagnostic of program
-      .getSemanticDiagnostics(source)
+      .getSemanticDiagnostics(source.fileName)
       .filter((item) => item.code === 2308)) {
       issues.push({
         code: "AMBIGUOUS_EXPORT",
         sourcePath: relative(source.fileName),
-        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, " "),
+        message: diagnostic.text,
       });
     }
     const module = checker.getSymbolAtLocation(source);
     if (!module) continue;
     // JS semantic diagnostics can be disabled; star collisions remain invalid exports.
-    const explicit = new Set(checker.getExportsOfModule(module).filter((symbol) =>
-      symbol.declarations?.some((node) => node.getSourceFile() === source && !typeOnly(node)),
-    ).map((symbol) => symbol.name));
+    const explicit = new Set(
+      checker
+        .getExportsOfModule(module)
+        .filter((symbol) =>
+          resolvedDeclarations(symbol).some(
+            (node) => node.getSourceFile().fileName === source.fileName && !typeOnly(node),
+          ),
+        )
+        .map((symbol) => symbol.name),
+    );
     const starSymbols = new Map();
     for (const statement of source.statements) {
-      if (!ts.isExportDeclaration(statement) || statement.isTypeOnly || statement.exportClause || !statement.moduleSpecifier)
+      if (
+        !ts.isExportDeclaration(statement) ||
+        statement.isTypeOnly ||
+        statement.exportClause ||
+        !statement.moduleSpecifier
+      )
         continue;
       const target = checker.getSymbolAtLocation(statement.moduleSpecifier);
       if (!target) continue;
       for (const exported of checker.getExportsOfModule(target)) {
-        if (exported.name === "default" || explicit.has(exported.name) || checker.getTypeOnlyAliasDeclaration(exported)) continue;
-        if (!target.declarations?.some((node) => ts.isSourceFile(node) && hasValuePath(node, exported.name))) continue;
+        if (
+          exported.name === "default" ||
+          explicit.has(exported.name) ||
+          isTypeOnlyAlias(checker, exported)
+        )
+          continue;
+        if (
+          !resolvedDeclarations(target).some(
+            (node) => ts.isSourceFile(node) && hasValuePath(node, exported.name),
+          )
+        )
+          continue;
         const symbol = canonicalSymbol(checker, exported);
-        if (!symbol || !(symbol.flags & ts.SymbolFlags.Value)) continue;
+        if (!symbol || !(symbol.flags & SymbolFlags.Value)) continue;
         const symbols = starSymbols.get(exported.name) ?? new Set();
-        symbols.add(symbol);
+        symbols.add(symbol.id);
         starSymbols.set(exported.name, symbols);
       }
     }
     for (const [name, symbols] of starSymbols) {
       if (symbols.size > 1)
-        issue("AMBIGUOUS_EXPORT", source, `Conflicting export-star bindings for ${name}; choose an explicit export.`, name);
+        issue(
+          "AMBIGUOUS_EXPORT",
+          source,
+          `Conflicting export-star bindings for ${name}; choose an explicit export.`,
+          name,
+        );
     }
     for (const exported of checker.getExportsOfModule(module)) {
-      if (exported.declarations?.length && exported.declarations.every(typeOnly)) continue;
+      const exportedDecls = resolvedDeclarations(exported);
+      if (exportedDecls.length && exportedDecls.every(typeOnly)) continue;
       if (!hasValuePath(source, exported.name)) continue;
-      const exportSite = exported.declarations?.find((node) => ts.isExportSpecifier(node));
+      const exportSite = exportedDecls.find((node) => ts.isExportSpecifier(node));
       const exportOwner = exportSite ? exportSite.parent.parent : undefined;
       if (exportOwner && catalogDecision(exportOwner).ignored) continue;
       const symbol = canonicalSymbol(checker, exported);
-      if (!symbol || !(symbol.flags & ts.SymbolFlags.Value)) {
-        if (exported.flags & ts.SymbolFlags.Alias && !symbol?.declarations?.length)
+      if (!symbol || !(symbol.flags & SymbolFlags.Value)) {
+        if (exported.flags & SymbolFlags.Alias && !resolvedDeclarations(symbol).length)
           issue(
             "UNRESOLVED_EXPORT",
             exportOwner ?? source,
@@ -221,7 +289,7 @@ export function inventory(config, project) {
           );
         continue;
       }
-      let declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+      let declaration = symbol.valueDeclaration?.resolve() ?? resolvedDeclarations(symbol)[0];
       if (
         declaration &&
         ts.isExportAssignment(declaration) &&
@@ -231,7 +299,8 @@ export function inventory(config, project) {
           checker,
           checker.getSymbolAtLocation(defaultReference(declaration.expression)),
         );
-        declaration = target?.valueDeclaration ?? target?.declarations?.[0] ?? declaration;
+        declaration =
+          target?.valueDeclaration?.resolve() ?? resolvedDeclarations(target)[0] ?? declaration;
       }
       if (!declaration) {
         issue(
@@ -244,7 +313,6 @@ export function inventory(config, project) {
       }
       const node = owner(declaration);
       const decision = catalogDecision(node);
-      // PascalCase value exports (including constants/classes), default exports, and explicit decisions.
       if (
         !/^[A-Z]/.test(exported.name) &&
         exported.name !== "default" &&
@@ -255,7 +323,6 @@ export function inventory(config, project) {
       const targetFile = declaration.getSourceFile().fileName;
       const targetRoot = rootFor(targetFile);
       if (!targetRoot || !loaded.has(targetFile)) {
-        // A reason on an export-star statement can explicitly waive external/unsupported exports.
         const ignoredStar = source.statements.some(
           (statement) =>
             ts.isExportDeclaration(statement) &&
@@ -265,7 +332,7 @@ export function inventory(config, project) {
             !catalogDecision(statement).error &&
             checker
               .getExportsOfModule(checker.getSymbolAtLocation(statement.moduleSpecifier) ?? module)
-              .some((item) => canonicalSymbol(checker, item) === symbol),
+              .some((item) => canonicalSymbol(checker, item)?.id === symbol.id),
         );
         if (!ignoredStar)
           issue(
