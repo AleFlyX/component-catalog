@@ -1,7 +1,7 @@
 ---
 name: component-catalog
 metadata:
-  revision: "17"
+  revision: "18"
 description: Configure, query and maintain a local React component catalog from JavaScript or TypeScript. Use for requested catalog setup, reusable component selection, or component changes in configured roots. Unrelated business work does not require catalog setup or migration.
 ---
 
@@ -13,8 +13,8 @@ Use the catalog as a discovery aid; project architecture and runtime source rema
 
 | Current task | Action |
 | --- | --- |
-| Select an existing component or answer an API question | Use the query workflow below. No installation, generation or migration for a read-only request. |
-| Add/change/move/delete a component in configured roots, or change its examples | Read [maintenance.md](references/maintenance.md), maintain affected metadata and verify freshness. A known-file fix can skip discovery. |
+| Select an existing component, add a use or answer an API question | Use the query workflow below. Caller changes can affect usage counts, so follow [maintenance.md](references/maintenance.md) when they do. No installation, generation or migration for a read-only request. |
+| Add/change/move/delete a component in configured roots, or change its examples | Read [maintenance.md](references/maintenance.md), maintain affected metadata and verify freshness. Search for alternatives before adding or moving a component. A known-file fix may skip discovery only if it makes no new reuse decision and project rules allow it. |
 | Requested first setup, scope expansion or migration | Read [setup.md](references/setup.md). Read the project rules first, then inspect; the Agent configures and annotates the selected scope. Seed the template with `init --locale en` or `init --locale zh-CN` matching the language users actually type; `init` never guesses it. |
 | Unrelated business work or an explicit pause of catalog work | Stay within the requested scope; do not initiate catalog setup, upgrade or migration. Existing project checks may still require catalog maintenance. Report such failures without disabling checks or claiming they passed. |
 
@@ -24,7 +24,7 @@ Read supporting instructions for the selected workflow; ordinary queries need ne
 
 Find the nearest `component-catalog.config.json`, or use the project's explicit config path. Read that small configuration and relevant package scripts once, before the first query in a project, so `projectRoot` and the configured paths resolve correctly; `projectRoot` is relative to the config and every other configured path is relative to projectRoot. Re-read it when a query fails on paths or when you need to explain catalog behavior. Do not re-inspect it during routine queries.
 
-Search by task, export name or Prop name, get an exact returned ID, then read the necessary source and recommended example:
+Search by task, export name or Prop name. Before selecting a component or adding a use, run `get` with the exact ID returned by `search`. Check its purpose, reuse boundary and constraints against the intended use. Read the relevant source and recommended example.
 
 ```bash
 component-catalog --config <config-path> search "task" --limit 5
@@ -37,7 +37,7 @@ component-catalog --config <config-path> get <exact-id> --from src/features/Targ
 
 Substitute the actual local command. Use silent package-runner output when JSON is needed, for example `npm --silent run component -- ...` or `pnpm --silent component ...`. Do not routinely read the full generated catalog.
 
-- **Budget:** one search first. If its `importPath` and `requiredProps` answer the task, do not call get. Get only for constraints, examples or type details the search response lacks, and never re-get an ID you already have. `--details` exists so one search can replace a follow-up get.
+- **Query budget** — Start with one search. For a simple API question, stop if `search` or `search --details` already answers it. Reuse details from a prior `get` for the same ID and snapshot when they cover the decision.
 - **Batching:** when several components need details, pass 2–5 IDs to one get command. Use `--include props` only for the prop-name index, and `--prop` for one property.
 - **Layer selection:** for a catalog that mixes shared UI with feature components, use `--layer feature` for page tasks and `--layer shared-ui` for primitives. `--layer auto` is for single-intent queries only; for mixed intent use `--per-layer 3`. In a single-layer catalog that default expands to 5 so a same-layer second role is not starved; use `--per-layer 5` explicitly when a multi-layer catalog has more than three strong candidates in one layer. Add `--layer-fallback` when the layer guess may be wrong; the response marks `layerFallback: true` if it retried without the filter.
 - **Mixed requests:** enumerate the requested roles before answering. Every role needs a component ID or an explicit missing marker in a `components` array; never answer only the first component. If the exact role has no dedicated component but a general one clearly serves it in the same domain (a general traveler-booking detail screen for a special-passenger booking detail), return the general component with an explicit caveat. Mark missing only when no catalog component serves the role, or only a narrower or different domain remains.
@@ -91,10 +91,10 @@ For setup, decide in this order: component roots and enrollment, `typeScope`, vo
 
 ## Installation and upgrade diagnosis
 
-Skill revision **17** targets CLI **0.6.0**. For authorized installation/upgrade, use the active bundled entry:
+Skill revision **18** targets CLI **0.6.0**. For authorized installation/upgrade, use the active bundled entry:
 
 ```bash
-node <skill-directory>/scripts/bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17 --expect-skill-content sha256:<digest>
+node <skill-directory>/scripts/bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 18 --expect-skill-content sha256:<digest>
 ```
 
 `--expect-skill-content` pins the digest of the bundled instruction files (`SKILL.md` plus `references/*.md`; any other `.md` under the skill directory also feeds it, except the skill-root `README.md`). `--version` prints the current `skillContent`, which is the value to pin. Revision numbers are shared names: a fork that splits a section into a new reference file keeps the number while changing the instructions, and `--expect-skill-revision` cannot tell the two apart. Pin the digest whenever a downstream copy may be locally adapted, and record it beside the checkout.

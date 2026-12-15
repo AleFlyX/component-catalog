@@ -13,6 +13,7 @@ import {
   resolvedDeclarations,
   usageKind,
 } from "./source.mjs";
+import { withCompilerCleanup } from "./compiler.mjs";
 import { createProject, filesBelow, formatDiagnostics, projectGlobalDiagnostics } from "./project.mjs";
 import { isSourceFile } from "./files.mjs";
 import { importFile, relativeImport } from "./imports.mjs";
@@ -23,7 +24,7 @@ export function generateCatalog(config, options = {}) {
   const { projectRoot: workspace, sourceRoot, componentRoots } = config;
   const ownsProject = !options.project;
   const project = options.project ?? createProject(config);
-  try {
+  return withCompilerCleanup(() => ownsProject && project.close(), () => {
     const { relative, configInputs, parsed, program, checker, sources, resolveImport } = project;
     const schemaPath = new URL("../schema/catalog.schema.json", import.meta.url);
     const rootFor = (file) => componentRoots.find((root) => file.startsWith(root.path + path.sep));
@@ -644,6 +645,14 @@ export function generateCatalog(config, options = {}) {
         try {
           return catalogEntry(entry, checker);
         } catch (error) {
+          // TS 7's sync channel reports EOF without a code. A lost compiler
+          // affects the entire project, even when first noticed fetching props.
+          if (
+            error.code === "EPIPE" ||
+            error.code === "ECONNRESET" ||
+            error.message?.startsWith("Unexpected EOF while reading from child process (")
+          )
+            throw error;
           const { line } = entry.source.getLineAndCharacterOfPosition(entry.node.getStart());
           if (options.issues) {
             options.issues.push({
@@ -728,7 +737,5 @@ export function generateCatalog(config, options = {}) {
       enumerable: false,
     });
     return catalog;
-  } finally {
-    if (ownsProject) project.close();
-  }
+  });
 }

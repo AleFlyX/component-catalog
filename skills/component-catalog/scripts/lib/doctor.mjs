@@ -176,33 +176,36 @@ export async function doctor({
         add("paths", "fail", error.message);
       }
       if (pathsReady && runtimeReady) {
-        let project;
         try {
+          const { withCompilerCleanup } = await import("./compiler.mjs");
           const { createProject, projectGlobalDiagnostics } = await import("./project.mjs");
           const { unresolvedImports } = await import("./dependencies.mjs");
-          project = createProject(config, { forDoctor: true });
-          const { program, checker, sources, resolveImport } = project;
-          const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
-          const diagnostics = [
-            ...program.getProgramDiagnostics(),
-            ...projectGlobalDiagnostics(program, config),
-            ...program.getSemanticDiagnostics().filter((item) => dependencies.has(item.code)),
-          ];
-          const unresolved = unresolvedImports(sources, checker, resolveImport);
-          const missing = unresolved[0];
+          const project = createProject(config, { forDoctor: true });
+          withCompilerCleanup(() => project.close(), () => {
+            const { program, checker, sources, resolveImport } = project;
+            const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
+            const diagnostics = [
+              ...program.getProgramDiagnostics(),
+              ...projectGlobalDiagnostics(program, config),
+              ...program.getSemanticDiagnostics().filter((item) => dependencies.has(item.code)),
+            ];
+            const missing = unresolvedImports(sources, checker, resolveImport)[0];
+            if (missing)
+              throw new Error(
+                `Cannot resolve static import ${missing.module} at ${missing.sourcePath}:${missing.line}. Restore dependencies or correct the compiler config; doctor makes no changes.`,
+              );
+            if (diagnostics.length)
+              throw new Error(
+                `${diagnostics.length} dependency/config diagnostic(s). First: ${diagnostics[0].text}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`,
+              );
+          });
           add(
             "project-dependencies",
-            diagnostics.length || unresolved.length ? "fail" : "pass",
-            missing
-              ? `Cannot resolve static import ${missing.module} at ${missing.sourcePath}:${missing.line}. Restore dependencies or correct the compiler config; doctor makes no changes.`
-              : diagnostics.length
-                ? `${diagnostics.length} dependency/config diagnostic(s). First: ${diagnostics[0].text}. Restore consumer dependencies or fix its tsconfig/imports; doctor makes no changes.`
-                : "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
+            "pass",
+            "Compiler-reported dependencies and static ESM/import() module references resolve. This is not a full typecheck or a check of computed/CommonJS imports.",
           );
         } catch (error) {
           add("project-dependencies", "fail", error.message);
-        } finally {
-          project?.close();
         }
       } else add("project-dependencies", "not_run", "Resolve failed path/TypeScript checks first.");
       if (fs.existsSync(config.catalog)) {

@@ -13,7 +13,7 @@
 | | |
 | --- | --- |
 | CLI | `0.6.0` |
-| Skill revision | `17` |
+| Skill revision | `18` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
@@ -79,7 +79,7 @@ npm install https://github.com/AleFlyX/component-catalog/releases/download/v0.6.
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
+node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 18
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -169,8 +169,8 @@ component-catalog get ui.forms.BusinessForm --from src/features/orders/Page.tsx
 
 让查询既便宜又诚实的规则：
 
-- 先跑一次 `search`。`--details` 已给出 `importPath`、`requiredProps` 和首条约束时，不要再 `get` 确认。
-- 只有需要 constraints、示例或完整 Prop 上下文时才 `get`。多个 ID 放在一次 `get`，但不要和 `--prop`/`--from` 组合。
+- 先用 `search`。如果只问简单的 API 用法，结果能回答就可以停。加 `--details` 可查看首条约束和使用次数。
+- 选用组件或新增调用前，用搜索返回的准确 ID 执行 `get`，核对用途、复用范围和约束。可一次查询多个 ID，使用 `--prop` 或 `--from` 时只传一个。
 - 混合意图用 `--per-layer 3`；单层目录会把该默认值扩到 5。多层级且同层候选很多时才显式用 `--per-layer 5`。
 - `--layer auto` 只适合单意图。混合查询必须返回 `components` 数组覆盖每个角色，缺失角色要显式标记。
 - 没有专用组件但同域通用组件可承担角色时，返回通用组件并说明 caveat；只有连通用角色都不存在时才标 `missing`。
@@ -204,7 +204,7 @@ export function BusinessForm(props: { disabled?: boolean }) { /* ... */ }
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
+  doctor --installation --expect-version 0.6.0 --expect-skill-revision 18
 ```
 
 skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不等于允许自动初始化。范围不明确时，Agent 先给出候选目录、数量和推荐理由，再询问。
@@ -268,7 +268,7 @@ skill 按意图分流：普通查询不会加载 setup 流程，缺失配置不�
 ## 开发
 
 ```bash
-npm test        # 127 个测试
+npm test        # 133 个测试
 npm run check   # 语法检查（真实 CLI）+ 测试
 npm run build   # 打包清单
 ```

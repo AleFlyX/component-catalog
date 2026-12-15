@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as ts from "typescript/unstable/ast";
-import { createCompiler } from "./compiler.mjs";
+import { createCompiler, withCompilerCleanup } from "./compiler.mjs";
 import { inside } from "./config.mjs";
 import { resolvedDeclarations } from "./source.mjs";
 
@@ -36,7 +36,7 @@ export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles,
     },
   });
   const componentFile = (file) => config.componentRoots.some((r) => inside(r.path, file));
-  try {
+  withCompilerCleanup(() => api.close(), () => {
     const { program, checker } = api
       .updateSnapshot({ openProjects: [lookupConfig] })
       .getProject(lookupConfig);
@@ -134,7 +134,5 @@ export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles,
       }
       overlay.set(file, text);
     }
-  } finally {
-    api.close();
-  }
+  });
 }

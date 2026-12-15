@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as ts from "typescript/unstable/ast";
-import { createCompiler } from "./compiler.mjs";
+import { createCompiler, withCompilerCleanup } from "./compiler.mjs";
 import {
   compare,
   declarationShape,
@@ -118,7 +118,7 @@ export function scan(
   const files = discoveredFiles.length;
   if (discoveredFiles.length) {
     const api = createCompiler({ cwd: root });
-    try {
+    withCompilerCleanup(() => api.close(), () => {
       const snapshot = api.updateSnapshot({ openFiles: discoveredFiles });
       for (const file of discoveredFiles) {
         const relative = path.relative(root, file).split(path.sep).join("/");
@@ -212,9 +212,7 @@ export function scan(
         };
         visit(source);
       }
-    } finally {
-      api.close();
-    }
+    });
   }
   const groups = new Map();
   for (const item of candidates) {

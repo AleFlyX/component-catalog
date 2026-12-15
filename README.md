@@ -13,7 +13,7 @@ It is **not** a UI documentation site, a runtime component library, or an MCP se
 | | |
 | --- | --- |
 | CLI | `0.6.0` |
-| Skill revision | `17` |
+| Skill revision | `18` |
 | Config schema | `2` |
 | Catalog schema | `7` |
 | Node | `>=22` |
@@ -79,7 +79,7 @@ Five minutes from a checkout to a queryable catalog. `examples/basic` is a minim
 
 ```bash
 npm ci
-node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
+node bin/component-catalog.mjs doctor --installation --expect-version 0.6.0 --expect-skill-revision 18
 node bin/component-catalog.mjs scan examples/basic/src --summary
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json generate
 node bin/component-catalog.mjs --config examples/basic/component-catalog.config.json search 按钮
@@ -169,8 +169,8 @@ component-catalog get ui.forms.BusinessForm --from src/features/orders/Page.tsx
 
 Rules that keep queries cheap and honest:
 
-- Run one `search` first. When `--details` already returned `importPath`, `requiredProps` and the first constraint, do not call `get` to confirm them.
-- Use `get` only for constraints, examples or full Prop context. Several IDs belong in one `get`, but never combine them with `--prop` or `--from`.
+- Start with `search`. For a simple API question, stop when the results answer it. `--details` includes the first constraint and usage counts.
+- Before choosing a component or adding a use, run `get` with the exact returned ID and check the purpose, reuse scope and constraints. Batch several IDs in one `get` unless using `--prop` or `--from`.
 - For mixed intent use `--per-layer 3`; a single-layer catalog expands that default to 5. Use `--per-layer 5` only when a multi-layer catalog has many strong candidates in one layer.
 - `--layer auto` suits single-intent queries only. A mixed query must return a `components` array covering every role, with missing roles marked explicitly.
 - When no dedicated component exists but a general one clearly serves the role, return the general component with a caveat. Mark `missing` only when nothing in the domain serves it.
@@ -204,7 +204,7 @@ Copy the **whole** [skills/component-catalog](skills/component-catalog/SKILL.md)
 ```bash
 npm ci --prefix "<skill-directory>/scripts" --ignore-scripts --no-audit --no-fund
 node "<skill-directory>/scripts/bin/component-catalog.mjs" \
-  doctor --installation --expect-version 0.6.0 --expect-skill-revision 17
+  doctor --installation --expect-version 0.6.0 --expect-skill-revision 18
 ```
 
 The skill routes by intent: an ordinary query never loads the setup workflow, and a missing configuration is not permission to initialize a catalog. When scope is unclear the agent presents candidate directories, counts and a recommendation before asking.
@@ -268,7 +268,7 @@ For installation detail, configuration contract, boundaries and troubleshooting,
 ## Development
 
 ```bash
-npm test        # 127 tests
+npm test        # 133 tests
 npm run check   # syntax on the real CLI, then tests
 npm run build   # packaging manifest
 ```

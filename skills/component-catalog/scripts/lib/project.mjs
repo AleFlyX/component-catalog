@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { ResolverFactory } from "oxc-resolver";
 import * as ts from "typescript/unstable/ast";
-import { createCompiler } from "./compiler.mjs";
+import { closeCompiler, createCompiler, withCompilerCleanup } from "./compiler.mjs";
 import { inside } from "./config.mjs";
 import { isJavaScript, isSourceFile } from "./files.mjs";
 import { scopeImports } from "./scoped-project.mjs";
@@ -90,16 +90,14 @@ function markedEntries(api, overlay, configPath, files) {
     files,
   }));
   const snapshot = api.updateSnapshot({ openProjects: [configPath] });
-  try {
+  return withCompilerCleanup(() => snapshot.dispose(), () => {
     const { program } = snapshot.getProject(configPath);
     return files.filter((file) => {
       const source = program.getSourceFile(file);
       if (!source) throw new Error(`Cannot read component source: ${file}`);
       return source.statements.some(isCatalogMarked);
     });
-  } finally {
-    snapshot.dispose();
-  }
+  });
 }
 
 export function createProject(config, { forDoctor = false } = {}) {
@@ -307,7 +305,7 @@ export function createProject(config, { forDoctor = false } = {}) {
       },
     };
   } catch (error) {
-    api.close();
+    closeCompiler(() => api.close(), error);
     throw error;
   }
 }

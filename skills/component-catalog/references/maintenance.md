@@ -82,9 +82,9 @@ The short project pointer should also document the active installation and its o
 
 If existing lint/test commands support an older Node version, chaining the catalog into them raises their requirement too; a README note does not preserve compatibility. Keep those commands intact and, where available, add a separate catalog step to an existing workflow using a compatible Node runtime. Otherwise report integration pending a runtime policy decision. Do not create new CI infrastructure solely to avoid that decision.
 
-Add a short pointer in the applicable project instructions file, preserving existing rules. Adapt the path/command, for example:
+Add a short pointer to the project's existing instructions. Adapt this example to the project's skill path, working directory, package manager and scripts. Preserve stricter lookup rules.
 
-> For reusable component selection and component changes, use `.agents/skills/component-catalog/SKILL.md`. Query with `npm --silent run component -- search <task>`, then get the exact ID. Maintain enrollment and metadata under each configured root's public/review policy; run `npm run component:generate` and `npm run component:check` after affected changes. Known-file fixes can skip discovery but must keep the catalog current.
+> Follow `.agents/skills/component-catalog/SKILL.md`. Before choosing a component or adding a use, run `npm --silent run component -- search "<task-or-export>"`. Search for alternatives before adding or moving a component. For a match, run `npm --silent run component -- get <exact-returned-id>` and check purpose, reuse scope and constraints before deciding. If nothing fits, try another term and inspect source. A known-file fix may skip discovery only if project rules allow it and no new reuse decision is involved. Follow each root's enrollment policy. Keep metadata and usage counts current, even for caller-only changes. Run `npm run component:generate` and `npm run component:check` after affected changes. Then repeat `search` for any new or moved entry and run `get` with its current ID.
 
 This pointer helps the Agent find the skill; deterministic check catches omissions when it does not. Merely copying a skill cannot guarantee every Agent invokes it.
 
