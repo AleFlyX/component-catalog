@@ -8,7 +8,7 @@ import { createCompiler } from "./compiler.mjs";
 import { inside } from "./config.mjs";
 import { isJavaScript, isSourceFile } from "./files.mjs";
 import { scopeImports } from "./scoped-project.mjs";
-import { resolvedDeclarations } from "./source.mjs";
+import { isCatalogMarked, resolvedDeclarations } from "./source.mjs";
 
 export function filesBelow(directory, config, predicate = () => true, onSymlink = () => {}) {
   const result = [];
@@ -82,7 +82,27 @@ export function createModuleResolver(tsconfigPath) {
   };
 }
 
-export function createProject(config) {
+// Parse excluded component candidates without loading their dependencies or
+// letting their ambient declarations affect the application's diagnostics.
+function markedEntries(api, overlay, configPath, files) {
+  overlay.set(configPath, JSON.stringify({
+    compilerOptions: { allowJs: true, noLib: true, noResolve: true, types: [] },
+    files,
+  }));
+  const snapshot = api.updateSnapshot({ openProjects: [configPath] });
+  try {
+    const { program } = snapshot.getProject(configPath);
+    return files.filter((file) => {
+      const source = program.getSourceFile(file);
+      if (!source) throw new Error(`Cannot read component source: ${file}`);
+      return source.statements.some(isCatalogMarked);
+    });
+  } finally {
+    snapshot.dispose();
+  }
+}
+
+export function createProject(config, { forDoctor = false } = {}) {
   const workspace = config.projectRoot;
   const realTsconfig = path.resolve(config.tsconfig);
   const configInputs = new Set();
@@ -134,13 +154,9 @@ export function createProject(config) {
     }
 
     const discovered = filesBelow(config.sourceRoot, config, isSourceFile);
+    const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
     const allowJs = Boolean(parsed.options.allowJs ?? parsed.options.checkJs ?? false);
-    const disabled =
-      !allowJs &&
-      discovered.find(
-        (file) =>
-          isJavaScript(file) && config.componentRoots.some((root) => inside(root.path, file)),
-      );
+    const disabled = !allowJs && discovered.find((file) => isJavaScript(file) && rootFor(file));
     if (disabled) {
       throw new Error(
         `${path.relative(workspace, disabled)}: JavaScript component sources require allowJs. Point tsconfig at the project's jsconfig.json or a catalog-specific config with allowJs: true; preserve the application's compiler policy.`,
@@ -156,8 +172,26 @@ export function createProject(config) {
           (f) => /\.d\.[cm]?ts$/.test(f) || config.componentRoots.some((r) => inside(r.path, f)),
         )
       : parsed.fileNames;
-    const allRootFiles = [...new Set([...configuredFiles, ...files])];
-    if (scoped) scopeImports(config, availableConfigPath(realTsconfig, "lookup"), allRootFiles, overlay, stubbedFiles);
+    // Scoped import lookup needs every local candidate so it can distinguish
+    // a reachable, excluded source from a dependency that needs a stub.
+    const roots = new Set([...configuredFiles, ...files]);
+    if (scoped) scopeImports(config, availableConfigPath(realTsconfig, "lookup"), [...roots], overlay, stubbedFiles, { forDoctor });
+    const closeProjects = [];
+    if (forDoctor) {
+      const app = new Set(parsed.fileNames);
+      const extra = [];
+      for (const file of files) {
+        if (app.has(file)) continue;
+        roots.delete(file);
+        if (rootFor(file)) extra.push(file);
+      }
+      if (extra.length) {
+        const entries = availableConfigPath(realTsconfig, "entries");
+        for (const file of markedEntries(api, overlay, entries, extra)) roots.add(file);
+        closeProjects.push(entries);
+      }
+    }
+    const allRootFiles = [...roots];
     function setVirtualConfig() {
       overlay.set(
         virtualConfigPath,
@@ -174,6 +208,7 @@ export function createProject(config) {
 
     const initialSnapshot = api.updateSnapshot({
       openProjects: allRootFiles.length ? [virtualConfigPath] : [realTsconfig],
+      closeProjects,
     });
     const initialProject = initialSnapshot.getProject(allRootFiles.length ? virtualConfigPath : realTsconfig);
     if (!initialProject) {
@@ -196,12 +231,14 @@ export function createProject(config) {
     }
 
     const { program, checker } = initialProject;
-    const sources = files.map((file) => program.getSourceFile(file));
-    if (sources.some((source) => !source)) {
-      throw new Error("TypeScript could not load every configured source file");
+    // An excluded file can still enter the program through a transitive import.
+    const sources = [];
+    for (const file of files) {
+      const source = program.getSourceFile(file);
+      if (source) sources.push(source);
+      else if (roots.has(file)) throw new Error("TypeScript could not load every configured source file");
     }
 
-    const rootFor = (file) => config.componentRoots.find((root) => inside(root.path, file));
     const relative = (file) => path.relative(workspace, file).split(path.sep).join("/");
 
     let snapshot = initialSnapshot;

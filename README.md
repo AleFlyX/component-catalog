@@ -268,7 +268,7 @@ For installation detail, configuration contract, boundaries and troubleshooting,
 ## Development
 
 ```bash
-npm test        # 124 tests
+npm test        # 127 tests
 npm run check   # syntax on the real CLI, then tests
 npm run build   # packaging manifest
 ```

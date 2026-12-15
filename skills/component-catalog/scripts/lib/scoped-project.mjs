@@ -9,7 +9,7 @@ import { resolvedDeclarations } from "./source.mjs";
 // project reads root sources normally but exposes transitive code as leaves, so
 // TypeScript decides NodeNext, @types, paths and exports without loading the
 // external graph. Only the final scoped program sees the substituted imports.
-export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles) {
+export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles, { forDoctor = false } = {}) {
   if (!files.length) return;
   const indexed = new Set(files);
   const contents = JSON.stringify({
@@ -84,8 +84,10 @@ export function scopeImports(config, lookupConfig, files, overlay, stubbedFiles)
       const semantic = program.getSemanticDiagnostics(file);
       for (const [i, { node, specifier }] of imports.entries()) {
         const target = resolvedDeclarations(symbols[i]).find(ts.isSourceFile)?.fileName;
-        if (!target || componentFile(target) || (!componentFile(file) && indexed.has(target)))
-          continue;
+        if (!target || componentFile(target)) continue;
+        // Doctor relies on real imports to reach indexed files that aren't
+        // application roots. Generation still stubs a component's external types.
+        if (indexed.has(target) && (forDoctor || !componentFile(file))) continue;
         // A resolved module can still be invalid here (for example a .ts
         // extension without allowImportingTsExtensions). Keep it for diagnostics.
         if (semantic.some((d) => d.pos >= specifier.getStart() && d.pos < specifier.end)) continue;

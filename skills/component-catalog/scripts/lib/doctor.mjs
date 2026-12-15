@@ -180,7 +180,7 @@ export async function doctor({
         try {
           const { createProject, projectGlobalDiagnostics } = await import("./project.mjs");
           const { unresolvedImports } = await import("./dependencies.mjs");
-          project = createProject(config);
+          project = createProject(config, { forDoctor: true });
           const { program, checker, sources, resolveImport } = project;
           const dependencies = new Set([2307, 2688, 2792, 7016, 6053, 5083]);
           const diagnostics = [
